@@ -32,10 +32,47 @@ cargo fmt --all -- --check
 git diff --check
 ```
 
-Adapter lifecycle changes additionally run acceptance, e2e, stress, closed-loop,
-and the ignored 200-episode test. Hot-path changes additionally run every
-allocation gate, the complete Criterion suite, and `scripts/bench_gate.py`.
-
 When a replay mismatch occurs, save `ReplayTape::minimal_failure_prefix` rather
 than a full long trajectory; it contains the first divergent step and is the
 smallest prefix needed to reproduce the failure.
+
+## Adapter lifecycle checks
+
+Run the workspace suite with loopback access for acceptance, end-to-end,
+stress and closed-loop coverage. For lifecycle, queue or reconnect changes,
+also run the ignored 200-episode test:
+
+```bash
+cargo test --test adapter_closed_loop_test closed_loop_long_run_200_episodes -- --ignored --exact
+```
+
+Use `tests/adapter_e2e_test.rs` for live batches and broadcast cadence.
+The controlled clock in `tests/support/mod.rs` requests snapshots explicitly
+with streaming disabled. See [local protocol checks](adapter-tui-tetris.md#local-verification)
+for testing a running server.
+
+## Hot-path checks
+
+Inspect the workload in `benches/game_logic.rs` and the allocation tests in
+`tests/*no_alloc_gate_test.rs`. Exercise active state and warm reusable buffers.
+The `active_render_decision` benchmark measures only the throttle decision.
+`session_command_batch_16ms` measures one local move without TCP.
+
+Record the commit, toolchain and machine conditions. Save a named baseline
+before editing, then repeat the same filter after correctness and allocation
+tests pass. For example, run the first command before the change and the
+second after it. Run the full suite immediately before the absolute gate
+so it reads fresh estimates.
+
+```bash
+cargo bench --bench game_logic -- active_render_decision --save-baseline before-change
+cargo bench --bench game_logic -- active_render_decision --baseline before-change
+cargo bench --bench game_logic
+python3 scripts/bench_gate.py
+```
+
+The gate checks absolute medians. For noisy results, repeat the same comparison
+twice, check unrelated workloads for machine-wide drift and report Criterion
+significance. Trace a repeatable slowdown to the measured code before attributing
+it to a change. Adjust thresholds only for a changed workload or documented
+measurements across supported environments.
