@@ -482,6 +482,7 @@ fn bench_parse_command_action(c: &mut Criterion) {
 
 criterion_group!(
     benches,
+    bench_render_decision,
     bench_tick,
     bench_session_command_batch,
     bench_transition_hash,
@@ -505,3 +506,28 @@ criterion_group!(
     bench_parse_command_action
 );
 criterion_main!(benches);
+
+use tetris_terminal::term::{AdapterStatusView, RenderThrottle};
+fn bench_render_decision(c: &mut Criterion) {
+    let session = SessionRuntime::new(1);
+    let adapter = AdapterStatusView {
+        enabled: true,
+        client_count: 1,
+        controller_id: Some(1),
+        streaming_count: 1,
+        pid: 10,
+        listen_addr: None,
+    };
+    let viewport = Viewport::new(80, 24);
+    let mut throttle = RenderThrottle::new(250);
+    c.bench_function("active_render_decision", |b| {
+        b.iter(|| {
+            black_box(&mut throttle).should_render(
+                1,
+                black_box(session.snapshot()),
+                black_box(&adapter),
+                black_box(viewport),
+            )
+        })
+    });
+}

@@ -86,7 +86,7 @@ impl SnapshotStore {
     }
 
     pub fn refresh(&mut self, game: &GameState) -> &GameSnapshot {
-        if self.board_id != Some(game.board_id()) {
+        if self.snapshot.episode_id != game.episode_id() || self.board_id != Some(game.board_id()) {
             game.snapshot_board_into(&mut self.snapshot);
             self.board_id = Some(game.board_id());
         }

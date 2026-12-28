@@ -1,0 +1,71 @@
+//! Correlate accepted commands with their originating mailboxes.
+use super::command_apply::map_place_error_code;
+use super::observation::{build_observation, observation_hash};
+use super::observation_schedule::ObservationSchedule;
+use super::runtime::{ClientResponder, InboundCommand, InboundPayload};
+use arrayvec::ArrayVec;
+use std::sync::Arc;
+use tetris_adapter_protocol::protocol::{create_applied_ack, create_error};
+use tetris_session::engine::session::{
+    MAX_COMMANDS_PER_STEP, SessionRuntime, StepInput, Transition,
+};
+
+impl InboundCommand {
+    pub fn reply_snapshot(&self, session: &SessionRuntime, schedule: &mut ObservationSchedule) {
+        let (seq, events) = schedule.immediate();
+        self.responder.send_observation(Arc::new(build_observation(
+            seq,
+            session.logical_step(),
+            session.snapshot(),
+            &events,
+        )));
+    }
+}
+
+#[derive(Default)]
+pub struct PendingReplies(ArrayVec<(u64, ClientResponder), MAX_COMMANDS_PER_STEP>);
+
+impl PendingReplies {
+    pub fn collect(
+        &mut self,
+        inbound: InboundCommand,
+        session: &SessionRuntime,
+        schedule: &mut ObservationSchedule,
+        input: &mut StepInput,
+    ) {
+        match inbound.payload {
+            InboundPayload::SnapshotRequest => inbound.reply_snapshot(session, schedule),
+            InboundPayload::Command(command) => {
+                input.remote.push(command);
+                self.0.push((inbound.seq, inbound.responder));
+            }
+        }
+    }
+
+    pub fn deliver(self, session: &SessionRuntime, transition: &Transition) {
+        debug_assert_eq!(self.0.len(), transition.command_outcomes.len());
+        let mut hash = None;
+        for ((seq, responder), outcome) in self.0.into_iter().zip(&transition.command_outcomes) {
+            match outcome {
+                Ok(()) => {
+                    let identity = hash.get_or_insert_with(|| {
+                        observation_hash(session.snapshot(), &transition.events)
+                    });
+                    responder.send_ack(create_applied_ack(
+                        seq,
+                        seq,
+                        session.logical_step(),
+                        *identity,
+                    ));
+                }
+                Err(error) => {
+                    responder.send_error(create_error(
+                        seq,
+                        map_place_error_code(*error),
+                        error.message(),
+                    ));
+                }
+            }
+        }
+    }
+}

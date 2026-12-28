@@ -146,70 +146,6 @@ pub const TIMING_PROFILE_ID: &str = "tui-tetris-timing-1.1.0";
 /// Maximum ordered lock/line-clear events retained for one core transition.
 pub const MAX_CORE_EVENTS: usize = 4;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timing_defaults_match_rules_spec() {
-        // Local timing: docs/rules-spec.md; portable rules: protocol/rules/
-        assert_eq!(SOFT_DROP_MULTIPLIER, 10);
-        assert_eq!(SOFT_DROP_GRACE_MS, 150);
-        assert_eq!(LOCK_DELAY_MS, 500);
-        assert_eq!(LINE_SCORES, [0, 100, 300, 500, 800]);
-        assert_eq!(LOCK_RESET_LIMIT, 15);
-        assert_eq!(LINE_CLEAR_PAUSE_MS, 180);
-        assert_eq!(LANDING_FLASH_MS, 120);
-
-        assert_eq!(DEFAULT_DAS_MS, 150);
-        assert_eq!(DEFAULT_ARR_MS, 50);
-        assert_eq!(SOFT_DROP_DAS_MS, 0);
-        assert_eq!(SOFT_DROP_ARR_MS, 50);
-
-        assert_eq!(
-            DROP_INTERVALS,
-            [
-                1000, 793, 618, 473, 355, 262, 190, 135, 94, 64, 43, 28, 18, 11, 7
-            ]
-        );
-        assert_eq!(DROP_INTERVAL_FLOOR_MS, 7);
-        assert_eq!(MAX_CORE_EVENTS, 4);
-    }
-
-    #[test]
-    fn drop_intervals_follow_the_guideline_gravity_formula() {
-        // The portable ruleset excludes gravity tables (protocol/rules/SPEC.md
-        // §10); this local profile adopts the Guideline curve for the whole
-        // table rather than a table that plateaus early.
-        for (level, &actual) in DROP_INTERVALS.iter().enumerate() {
-            let l = level as f64;
-            let seconds = (0.8 - l * 0.007).powf(l);
-            let expected = (seconds * 1000.0).round().max(1.0) as u32;
-            assert_eq!(actual, expected, "level {level}");
-        }
-
-        // The cap binds from level 15, where the formula would already be
-        // faster. Official games keep normal modes around this point and reserve
-        // 20G for level 19+ or a separate high-level mode.
-        let at_15 = (0.8 - 15.0 * 0.007f64).powf(15.0) * 1000.0;
-        assert!(at_15 < DROP_INTERVAL_FLOOR_MS as f64);
-        assert_eq!(DROP_INTERVAL_FLOOR_MS, DROP_INTERVALS[14]);
-
-        // 7 ms per row is roughly 2.4G: fast, but far short of the 20G endgame
-        // that would need Infinity lock delay to stay playable.
-        let rows_per_second = 1000.0 / DROP_INTERVAL_FLOOR_MS as f64;
-        assert!((2.0..3.0).contains(&(rows_per_second / 60.0)));
-    }
-
-    #[test]
-    fn protocol_types_parse_case_insensitively_without_allocating_lowercase_strings() {
-        assert_eq!("t".parse::<PieceKind>(), Ok(PieceKind::T));
-        assert_eq!("WEST".parse::<Rotation>(), Ok(Rotation::West));
-        assert_eq!("RotateCcw".parse::<GameAction>(), Ok(GameAction::RotateCcw));
-        assert!("unknown".parse::<GameAction>().is_err());
-    }
-}
-
 /// The seven tetromino piece kinds
 ///
 /// Each piece has a distinct shape and color:
@@ -523,3 +459,67 @@ pub const B2B_NUMERATOR: u32 = 3;
 
 /// Back-to-back bonus denominator
 pub const B2B_DENOMINATOR: u32 = 2;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_defaults_match_rules_spec() {
+        // Local timing: docs/rules-spec.md; portable rules: protocol/rules/
+        assert_eq!(SOFT_DROP_MULTIPLIER, 10);
+        assert_eq!(SOFT_DROP_GRACE_MS, 150);
+        assert_eq!(LOCK_DELAY_MS, 500);
+        assert_eq!(LINE_SCORES, [0, 100, 300, 500, 800]);
+        assert_eq!(LOCK_RESET_LIMIT, 15);
+        assert_eq!(LINE_CLEAR_PAUSE_MS, 180);
+        assert_eq!(LANDING_FLASH_MS, 120);
+
+        assert_eq!(DEFAULT_DAS_MS, 150);
+        assert_eq!(DEFAULT_ARR_MS, 50);
+        assert_eq!(SOFT_DROP_DAS_MS, 0);
+        assert_eq!(SOFT_DROP_ARR_MS, 50);
+
+        assert_eq!(
+            DROP_INTERVALS,
+            [
+                1000, 793, 618, 473, 355, 262, 190, 135, 94, 64, 43, 28, 18, 11, 7
+            ]
+        );
+        assert_eq!(DROP_INTERVAL_FLOOR_MS, 7);
+        assert_eq!(MAX_CORE_EVENTS, 4);
+    }
+
+    #[test]
+    fn drop_intervals_follow_the_guideline_gravity_formula() {
+        // The portable ruleset excludes gravity tables (protocol/rules/SPEC.md
+        // §10); this local profile adopts the Guideline curve for the whole
+        // table rather than a table that plateaus early.
+        for (level, &actual) in DROP_INTERVALS.iter().enumerate() {
+            let l = level as f64;
+            let seconds = (0.8 - l * 0.007).powf(l);
+            let expected = (seconds * 1000.0).round().max(1.0) as u32;
+            assert_eq!(actual, expected, "level {level}");
+        }
+
+        // The cap binds from level 15, where the formula would already be
+        // faster. Official games keep normal modes around this point and reserve
+        // 20G for level 19+ or a separate high-level mode.
+        let at_15 = (0.8 - 15.0 * 0.007f64).powf(15.0) * 1000.0;
+        assert!(at_15 < DROP_INTERVAL_FLOOR_MS as f64);
+        assert_eq!(DROP_INTERVAL_FLOOR_MS, DROP_INTERVALS[14]);
+
+        // 7 ms per row is roughly 2.4G: fast, but far short of the 20G endgame
+        // that would need Infinity lock delay to stay playable.
+        let rows_per_second = 1000.0 / DROP_INTERVAL_FLOOR_MS as f64;
+        assert!((2.0..3.0).contains(&(rows_per_second / 60.0)));
+    }
+
+    #[test]
+    fn protocol_types_parse_case_insensitively_without_allocating_lowercase_strings() {
+        assert_eq!("t".parse::<PieceKind>(), Ok(PieceKind::T));
+        assert_eq!("WEST".parse::<Rotation>(), Ok(Rotation::West));
+        assert_eq!("RotateCcw".parse::<GameAction>(), Ok(GameAction::RotateCcw));
+        assert!("unknown".parse::<GameAction>().is_err());
+    }
+}

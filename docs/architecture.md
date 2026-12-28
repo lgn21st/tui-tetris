@@ -9,6 +9,7 @@ TCP uses one Tokio runtime.
 
 ```text
 app (`tui-tetris`)
+  |-- runtime -------------------> tetris-session
   |-- tetris-adapter ---------> tetris-session -> tetris-core
   |                  `--------> tetris-adapter-protocol -> tetris-core
   |-- tetris-terminal --------> tetris-core
@@ -41,7 +42,11 @@ app (`tui-tetris`)
   observation scheduling, and the sync/async bridge; wire types live in the
   separate adapter-protocol crate. Line read/write lives in `framing`.
 - `main` is only a composition root. Interactive and headless modes install
-  different ports around the same `step_session` implementation.
+  different ports around `src/runtime.rs::step_session`. Its `advance` function
+  collects input, calls the session and routes replies through Adapter.
+  TCP fixtures use the same executor with a controlled clock. They may request
+  a sample after idle steps. Live broadcast cadence is tested separately.
+  Finite offline batches and replay use the session directly.
 - Workspace crates import APIs from their owning crate directly. Member crates
   and the root application do not reexport dependency layers as compatibility
   facades.
@@ -57,13 +62,13 @@ framing, and timeout setup.
 
 Every interactive and headless 16 ms step calls the same path:
 
-1. Drain at most 32 accepted remote commands.
+1. Drain up to 32 inbound messages, including requests for the last completed snapshot.
 2. Apply remote commands and record their outcomes.
 3. Apply queued local press and DAS/ARR actions.
 4. Tick `GameState` exactly once with `TICK_MS`.
 5. Capture zero to four ordered core events into `Transition` and observation
-   scheduling. Core retains a bounded event list (not a single overwrite slot).
-6. Refresh `SnapshotStore` (board only on `board_id` change, metadata always).
+   scheduling. Keep the first four locks after the last restart within this step.
+6. Refresh `SnapshotStore` (board on `(episode_id, board_id)` change, metadata always).
 7. Deliver correlated replies and publish an observation when due.
 
 Initial key presses are queued until this boundary; terminal event handling no
@@ -81,7 +86,9 @@ Core lock/line-clear events are captured once at the session boundary and
 copied into `Transition`. Adapter cadence uses the coherent `GameSnapshot`
 (including `active_id`) plus those events rather than reading `GameState`
 getters, so additional replay or diagnostic consumers can use the same
-transition.
+transition. Each step replaces the previous event list, including when empty.
+Repeated reads of the completed step preserve the list. Additional locks still
+affect the board and score. A restart discards events of the previous episode.
 
 ## Adapter Concurrency and Backpressure
 
@@ -104,6 +111,10 @@ transition.
 - Socket and disk I/O are never awaited while broker state is locked.
 - Writer shutdown and authoritative startup bind remain bounded.
 
+The observe client keeps a single replaceable frame. Its three notification slots
+cover one welcome, one pending frame and one end or error. Dropping the observer
+shuts down the socket and joins its reader, including failed handshakes.
+
 ## State Hashing
 
 Adapter `state_hash` uses canonical field-by-field FNV-1a encoding with explicit
@@ -111,15 +122,24 @@ integer byte order and enum codes. It does not depend on Rust's `Hash`
 implementation or platform layout. Board bytes remain cached in the core
 snapshot and are recomputed only when the board revision changes.
 
-Protocol v3 observations include the authoritative logical step and all events.
-Successful command ack messages include their correlation sequence, applied
-step, and resulting state hash.
+The adapter hashes the projected snapshot and retained events. All successful
+commands in a batch share the final step identity. The logical step travels
+separately. TTR2 also hashes the logical step and ordered command outcomes.
+Neither digest covers private RNG state, derived ghost position or the active
+change token. A matching digest alone cannot prove identical future play.
+
+A legacy tape that recorded a stale board on a same-step restart and lock may
+report a mismatch. Preserve the original and inspect the first divergent step.
+The TTR2 encoding and verification algorithm are unchanged.
 
 ## Performance Contracts
 
 - Core tick, unified session/input/observation/render no-I/O flow, adapter
   observation build/serialization, terminal `GameView` rendering, and
   `encode_diff_into` have allocation gates.
+- Active frames bypass change detection in the throttle. Paused and game-over
+  frames compare the full snapshot, HUD inputs and viewport and refresh at least
+  every 250 ms when the loop is running.
 - Framebuffer output remains diff-based and skips unchanged writes/flushes.
 - Well layers are retransmitted only on a content-hash change, re-deflate into
   reused buffers, and are skipped entirely when their pixels are unchanged

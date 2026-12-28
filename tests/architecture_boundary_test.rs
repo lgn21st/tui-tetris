@@ -303,3 +303,20 @@ fn protocol_v3_rust_surface_has_no_v2_last_event_name() {
     let protocol = fs::read_to_string("crates/tetris-adapter-protocol/src/protocol.rs").unwrap();
     assert!(!protocol.contains("pub struct LastEvent"));
 }
+
+#[test]
+fn only_application_orchestrates_live_session_steps() {
+    for path in rust_sources(Path::new("crates/tetris-adapter/src")) {
+        let source = fs::read_to_string(&path).unwrap();
+        assert!(
+            !source.contains("session.transition("),
+            "{}",
+            path.display()
+        );
+    }
+    assert!(
+        fs::read_to_string("src/runtime.rs")
+            .unwrap()
+            .contains("session.transition(")
+    );
+}

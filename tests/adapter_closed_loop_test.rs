@@ -23,8 +23,7 @@ async fn engine_loop(
     mut cmd_rx: mpsc::Receiver<InboundCommand>,
     _out_tx: mpsc::UnboundedSender<OutboundMessage>,
 ) {
-    let mut driver = tetris_adapter::adapter::game_loop::SessionProtocolDriver::new(1, 20)
-        .with_post_command_steps(64);
+    let mut driver = support::TestClock::new(1, 20).with_post_command_steps(64);
     while let Some(inbound) = cmd_rx.recv().await {
         driver.handle(inbound);
     }
@@ -34,7 +33,7 @@ async fn engine_loop_without_settle(
     mut cmd_rx: mpsc::Receiver<InboundCommand>,
     _out_tx: mpsc::UnboundedSender<OutboundMessage>,
 ) {
-    let mut driver = tetris_adapter::adapter::game_loop::SessionProtocolDriver::new(1, 20);
+    let mut driver = support::TestClock::new(1, 20);
     while let Some(inbound) = cmd_rx.recv().await {
         driver.handle(inbound);
     }

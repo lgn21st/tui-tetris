@@ -148,6 +148,15 @@ fn tui_tetris_index_and_profile_are_separate_from_shared_spec() {
     assert!(index.contains("docs/adapter-tui-tetris.md"));
     assert!(!index.contains("protocol-v3-migration"));
     assert!(profile.contains("fixed-step phase accumulator"));
+    assert!(profile.contains(&format!(
+        "first {} events",
+        tetris_core::types::MAX_CORE_EVENTS
+    )));
+    assert!(profile.contains(&format!(
+        "{} inbound messages per step",
+        tetris_session::engine::session::MAX_COMMANDS_PER_STEP
+    )));
+
     assert!(profile.contains("ruleset_id"));
     assert!(profile.contains(&format!(
         "reliable queue capacity: `{CLIENT_RELIABLE_QUEUE_CAPACITY}`"

@@ -3,8 +3,8 @@
 use arrayvec::ArrayVec;
 use tetris_adapter_protocol::protocol::TransitionEvent;
 use tetris_core::core::GameSnapshot;
-use tetris_core::types::CoreLastEvent;
 use tetris_core::types::TICK_MS;
+use tetris_core::types::{CoreLastEvent, MAX_CORE_EVENTS};
 
 #[derive(Debug)]
 pub struct ObservationSchedule {
@@ -16,7 +16,7 @@ pub struct ObservationSchedule {
     last_active_id: u32,
     last_paused: bool,
     last_game_over: bool,
-    pending_events: ArrayVec<TransitionEvent, 4>,
+    last_events: ArrayVec<TransitionEvent, 4>,
 }
 
 impl ObservationSchedule {
@@ -30,7 +30,7 @@ impl ObservationSchedule {
             last_active_id: snapshot.active_id,
             last_paused: snapshot.paused,
             last_game_over: snapshot.game_over,
-            pending_events: ArrayVec::new(),
+            last_events: ArrayVec::new(),
         }
     }
 
@@ -42,16 +42,16 @@ impl ObservationSchedule {
         Self::new(snapshot, frequency_hz)
     }
 
-    pub fn capture_event(&mut self, event: CoreLastEvent) {
-        if self.pending_events.is_full() {
-            self.pending_events.remove(0);
-        }
-        self.pending_events.push(event.into());
+    /// Replace the represented step even when no subscriber currently exists.
+    pub fn record_step(&mut self, events: &ArrayVec<CoreLastEvent, MAX_CORE_EVENTS>) {
+        self.last_events.clear();
+        self.last_events
+            .extend(events.iter().copied().map(TransitionEvent::from));
     }
 
     pub fn immediate(&mut self) -> (u64, ArrayVec<TransitionEvent, 4>) {
         self.seq = self.seq.wrapping_add(1);
-        (self.seq, std::mem::take(&mut self.pending_events))
+        (self.seq, self.last_events.clone())
     }
 
     pub fn after_tick(
@@ -65,7 +65,7 @@ impl ObservationSchedule {
         critical |= update_changed(&mut self.last_paused, snapshot.paused);
         critical |= update_changed(&mut self.last_game_over, snapshot.game_over);
 
-        critical |= !self.pending_events.is_empty();
+        critical |= !self.last_events.is_empty();
 
         self.accumulated_frequency_units = self
             .accumulated_frequency_units
@@ -153,7 +153,7 @@ mod tests {
         assert!(game.apply_action(GameAction::HardDrop));
         let event = game.take_last_event().expect("lock event");
 
-        schedule.capture_event(event);
+        schedule.record_step(&[event].into_iter().collect());
         let (_, observed) = schedule
             .after_tick(&game.snapshot())
             .expect("critical observation");

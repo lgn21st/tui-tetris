@@ -74,13 +74,22 @@ fn e2e_hot_path_is_allocation_free_without_io() {
     serde_json::to_writer(&mut buf, &obs0).unwrap();
     view.render_into(&snap, viewport, &mut fb);
 
+    let mut schedule = tetris_adapter::adapter::observation_schedule::ObservationSchedule::new(
+        session.snapshot(),
+        20,
+    );
+    let mut adapter = None;
     let allocs = with_alloc_counting(|| {
         for _ in 0..500 {
             // Input -> actions.
             let actions = ih.update(16);
-            let mut input = StepInput::default();
-            input.local.extend(actions);
-            let _ = session.transition(&input);
+            tui_tetris::runtime::step_session(
+                &mut adapter,
+                &mut session,
+                &mut schedule,
+                &actions,
+                false,
+            );
 
             // Observation build + serialize to preallocated buffer.
             seq = seq.wrapping_add(1);

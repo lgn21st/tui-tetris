@@ -99,3 +99,47 @@ pub async fn spawn_server(
 
     (server, address, command_rx, outbound_tx)
 }
+
+use tetris_adapter::adapter::observation_schedule::ObservationSchedule;
+use tetris_session::engine::session::SessionRuntime;
+
+/// Test clients request a sample after a controlled number of simulation steps.
+pub struct TestClock {
+    session: SessionRuntime,
+    schedule: ObservationSchedule,
+    idle: u8,
+}
+impl TestClock {
+    pub fn new(seed: u32, hz: u32) -> Self {
+        Self::from_session(SessionRuntime::new(seed), hz)
+    }
+    pub fn from_session(session: SessionRuntime, hz: u32) -> Self {
+        Self {
+            schedule: ObservationSchedule::new(session.snapshot(), hz),
+            session,
+            idle: 0,
+        }
+    }
+    pub fn with_post_command_steps(mut self, steps: u8) -> Self {
+        self.idle = steps;
+        self
+    }
+    pub fn handle(&mut self, inbound: InboundCommand) {
+        if matches!(
+            inbound.payload,
+            tetris_adapter::adapter::runtime::InboundPayload::Command(_)
+        ) {
+            let mut commands = std::iter::once(inbound.clone());
+            for _ in 0..=self.idle {
+                tui_tetris::runtime::advance(
+                    &mut self.session,
+                    &mut self.schedule,
+                    &mut commands,
+                    &[],
+                    false,
+                );
+            }
+        }
+        inbound.reply_snapshot(&self.session, &mut self.schedule);
+    }
+}

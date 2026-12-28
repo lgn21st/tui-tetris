@@ -34,7 +34,8 @@ fn rotation(rotation: Rotation) -> u8 {
     }
 }
 
-/// Hashes every deterministic snapshot field plus the transient step event.
+/// Stable replay projection. Excludes derived ghost_y and the active_id change token.
+/// This is not a digest of private simulation state such as the RNG cursor.
 pub fn stable_state_hash(snapshot: &GameSnapshot, event: Option<CoreLastEvent>) -> u64 {
     let mut hash = OFFSET_BASIS;
     write(&mut hash, &snapshot.board_hash.to_le_bytes());

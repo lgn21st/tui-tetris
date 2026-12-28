@@ -21,13 +21,13 @@ async fn engine_task(
     mut cmd_rx: mpsc::Receiver<InboundCommand>,
     _out_tx: mpsc::UnboundedSender<OutboundMessage>,
 ) {
-    let mut driver = tetris_adapter::adapter::game_loop::SessionProtocolDriver::new(1, 20);
+    let mut driver = support::TestClock::new(1, 20);
     while let Some(inbound) = cmd_rx.recv().await {
         driver.handle(inbound);
     }
 }
 
-fn game_over_driver() -> tetris_adapter::adapter::game_loop::SessionProtocolDriver {
+fn game_over_driver() -> support::TestClock {
     let mut game = GameState::new(1);
     game.start();
     for _ in 0..5 {
@@ -44,7 +44,7 @@ fn game_over_driver() -> tetris_adapter::adapter::game_loop::SessionProtocolDriv
     assert!(game.game_over());
     let _ = game.take_last_event();
     let session = tetris_session::engine::session::SessionRuntime::from_game(game);
-    tetris_adapter::adapter::game_loop::SessionProtocolDriver::from_session(session, 20)
+    support::TestClock::from_session(session, 20)
 }
 
 async fn engine_task_game_over(

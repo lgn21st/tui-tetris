@@ -537,7 +537,8 @@ impl GameState {
         // Update game state
         let line_clear_score = self.apply_line_clear(lines_cleared, tspin);
 
-        // Emit last event (for adapter observation immediate flush).
+        // Retain the first MAX_CORE_EVENTS locks since the last drain or restart.
+        // Additional locks still affect gameplay. This prefix is part of TTR2 identity.
         //
         // Only report the last T-Spin kind for line clears (reset after a lock with no clear),
         // so we only include `tspin` when at least one line was cleared.

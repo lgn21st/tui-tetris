@@ -1,6 +1,13 @@
 # Roadmap
 
-The renderer is where the work has been (`docs/kitty-graphics.md`). What is left:
+Keep the following checks in place as the runtime evolves.
+
+- Exercise restart plus lock in one step, multi-command TCP batches and
+  observer shutdown with `cargo test --workspace`.
+- Run the 200-episode closed loop after lifecycle changes with
+  `cargo test --test adapter_closed_loop_test closed_loop_long_run_200_episodes -- --ignored --exact`.
+
+Remaining renderer work (`docs/kitty-graphics.md`)
 
 - Keep the allocation and Criterion gates green; `cargo bench` +
   `python3 scripts/bench_gate.py` cover the playfield layers too

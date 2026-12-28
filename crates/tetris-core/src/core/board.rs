@@ -105,9 +105,7 @@ impl Board {
         self.cells.copy_within(0..start, width);
 
         // Clear the top row
-        for i in 0..width {
-            self.cells[i] = None;
-        }
+        self.cells[..width].fill(None);
 
         1
     }
@@ -348,11 +346,16 @@ mod tests {
         let mut board = Board::new();
         for x in 0..BOARD_WIDTH {
             board.set(x as i8, 5, Some(PieceKind::T));
+            board.set(x as i8, 0, Some(PieceKind::J));
         }
         board.set(0, 3, Some(PieceKind::I));
         board.set(1, 4, Some(PieceKind::O));
 
         assert_eq!(board.clear_row(5), 1);
+        for x in 0..BOARD_WIDTH {
+            assert_eq!(board.get(x as i8, 0), Some(None));
+            assert_eq!(board.get(x as i8, 1), Some(Some(PieceKind::J)));
+        }
         assert_eq!(board.get(1, 5), Some(Some(PieceKind::O)));
         assert_eq!(board.get(0, 4), Some(Some(PieceKind::I)));
         assert_eq!(board.get(0, 3), Some(None));

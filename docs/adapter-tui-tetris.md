@@ -36,8 +36,21 @@ This profile documents tui-tetris behavior for the shared current protocol at
 - Place commands execute directly against core state and roll back atomically on
   every error; this implementation does not emit `snapshot_required`.
 
+## Step identity and event limits
+
+- The live executor drains up to 32 inbound messages per step. Snapshot
+  requests read the previous completed step. Commands execute in queue order,
+  then local input and one tick. Successful acks use the final step hash.
+- The first 4 events in a step after its last restart are retained in causal
+  order. Later locks still apply. Use the board and counters for final state.
+- Repeated snapshots of one step include the same events and hash. A step
+  without locks clears the list. The adapter hash excludes the logical step
+  and command outcomes. Replay includes both.
+
 ## Observation scheduling and delivery
 
+- The observe client accepts up to 65,536 payload bytes plus LF. It coalesces
+  pending frames and closes the reader on timeout during handshake or on exit.
 - Default frequency: 20 Hz, configurable from 1 through 60 Hz.
 - Scheduling uses a fixed-step phase accumulator so non-divisor frequencies do
   not accumulate integer-period drift.

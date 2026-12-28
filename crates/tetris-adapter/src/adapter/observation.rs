@@ -12,6 +12,11 @@ use tetris_core::core::GameSnapshot;
 use tetris_core::types::{CoreLastEvent, TSpinKind};
 use tetris_session::engine::replay::transition_hash;
 
+/// Shared Ack and Observation identity. Step and outcomes are replay-only inputs.
+pub fn observation_hash(snap: &GameSnapshot, events: &[CoreLastEvent]) -> StateHash {
+    StateHash(transition_hash(snap, 0, events, &[]))
+}
+
 /// Build an adapter observation from an immutable core snapshot.
 pub fn build_observation(
     seq: u64,
@@ -35,7 +40,7 @@ pub fn build_observation(
         .collect::<ArrayVec<_, 4>>();
     // State identity excludes the separately transmitted logical step. Events
     // remain included because they are part of the represented observation.
-    let state_hash = transition_hash(snap, 0, &core_events, &[]);
+    let state_hash = observation_hash(snap, &core_events);
 
     let next_queue = std::array::from_fn(|index| PieceKindLower::from(snap.next_queue[index]));
     let active = snap.active.map(|piece| ActivePieceSnapshot {
@@ -70,7 +75,7 @@ pub fn build_observation(
         hold: snap.hold.map(PieceKindLower::from),
         can_hold: snap.can_hold,
         events: EventList(events.iter().cloned().collect()),
-        state_hash: StateHash(state_hash),
+        state_hash,
         score: snap.score,
         level: snap.level,
         lines: snap.lines,

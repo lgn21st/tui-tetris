@@ -9,7 +9,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use tetris_adapter::adapter::game_loop::step_session;
 use tetris_adapter::adapter::observation_schedule::ObservationSchedule;
 use tetris_adapter::adapter::runtime::AdapterStatus;
 use tetris_adapter::adapter::runtime::InboundPayload;
@@ -23,6 +22,7 @@ use tetris_core::core::GameSnapshot;
 use tetris_core::core::GameState;
 use tetris_core::types::{CoreLastEvent, GameAction, TSpinKind};
 use tetris_session::engine::session::SessionRuntime;
+use tui_tetris::runtime::step_session;
 
 mod support;
 use support::{read_json_line, spawn_server};
@@ -282,7 +282,7 @@ async fn adapter_hello_command_ack_and_observation() {
     }
 
     // Apply through the production protocol/session driver.
-    let mut driver = tetris_adapter::adapter::game_loop::SessionProtocolDriver::new(1, 20);
+    let mut driver = support::TestClock::new(1, 20);
     driver.handle(inbound);
 
     let ack_line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
@@ -425,7 +425,7 @@ async fn adapter_does_not_ack_until_game_loop_applies() {
             .is_err()
     );
 
-    let mut driver = tetris_adapter::adapter::game_loop::SessionProtocolDriver::new(1, 20);
+    let mut driver = support::TestClock::new(1, 20);
     driver.handle(inbound);
 
     let ack_line = tokio::time::timeout(Duration::from_secs(2), lines.next_line())
@@ -1046,4 +1046,104 @@ async fn adapter_disconnects_frames_that_exceed_the_inbound_limit() {
     }
 
     server_handle.abort();
+}
+
+#[test]
+fn same_step_snapshot_repeats_lock_events_and_ack_identity() {
+    let mut adapter = Some(Adapter::start(support::server_config_with_capacity(8)).unwrap());
+    let addr = adapter.as_ref().unwrap().listen_addr();
+    let mut session = SessionRuntime::new(1);
+    let mut schedule = ObservationSchedule::new(session.snapshot(), 20);
+    // Keep the first broadcast off the socket so it cannot race the hello reply.
+    let (_, first) = tui_tetris::runtime::advance(
+        &mut session,
+        &mut schedule,
+        std::iter::empty(),
+        &[tetris_core::types::GameAction::HardDrop],
+        true,
+    );
+    let OutboundMessage::BroadcastObservationArc { obs: first } = first.unwrap();
+    let first = serde_json::to_value(first.as_ref()).unwrap();
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    writeln!(
+        stream,
+        "{}",
+        serde_json::to_string(&create_hello(1, "late", "3.2.0")).unwrap()
+    )
+    .unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    assert_eq!(read_std_json_line(&mut reader)["type"], "welcome");
+    // Wait for actual queue entries so the test controls the exact tick boundary.
+    let mut receive = || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(msg) = adapter.as_mut().unwrap().try_recv() {
+                break msg;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing queued message"
+            );
+            std::thread::yield_now();
+        }
+    };
+    let request = receive();
+    assert!(matches!(request.payload, InboundPayload::SnapshotRequest));
+    let (_, broadcast) = tui_tetris::runtime::advance(
+        &mut session,
+        &mut schedule,
+        std::iter::once(request),
+        &[],
+        true,
+    );
+    assert!(broadcast.is_none());
+    let obs = read_std_json_line(&mut reader);
+    assert_eq!(obs["logical_step"], 1);
+    assert_eq!(obs["events"].as_array().unwrap().len(), 1);
+
+    assert_eq!(obs["events"], first["events"]);
+    assert_eq!(obs["state_hash"], first["state_hash"]);
+    assert_ne!(obs["seq"], first["seq"]);
+
+    for (seq, action) in [(2, "moveLeft"), (3, "hardDrop")] {
+        let command = serde_json::json!({
+            "type": "command", "seq": seq, "ts": 1,
+            "mode": "action", "actions": [action]
+        });
+        writeln!(reader.get_mut(), "{command}").unwrap();
+    }
+    let commands = [receive(), receive()];
+    let (transition, broadcast) = tui_tetris::runtime::advance(
+        &mut session,
+        &mut schedule,
+        commands.into_iter(),
+        &[tetris_core::types::GameAction::MoveRight],
+        true,
+    );
+    assert_eq!(transition.command_outcomes.as_slice(), &[Ok(()), Ok(())]);
+    assert_eq!(session.logical_step(), 3);
+    assert_eq!(session.snapshot().active.unwrap().x, 4);
+    assert!(adapter.as_ref().unwrap().send(broadcast.unwrap()));
+    let mut acks = Vec::new();
+    let mut frame = None;
+    for _ in 0..3 {
+        let msg = read_std_json_line(&mut reader);
+        match msg["type"].as_str() {
+            Some("ack") => acks.push(msg),
+            Some("observation") => frame = Some(msg),
+            _ => panic!("unexpected message {msg}"),
+        }
+    }
+    let frame = frame.unwrap();
+    assert_eq!(frame["logical_step"], 3);
+    assert_eq!(frame["events"].as_array().unwrap().len(), 1);
+    assert_eq!(acks.len(), 2);
+    for (seq, ack) in (2..=3).zip(acks) {
+        assert_eq!(ack["seq"], seq);
+        assert_eq!(ack["applied_step"], 3);
+        assert_eq!(ack["state_hash"], frame["state_hash"]);
+    }
 }

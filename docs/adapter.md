@@ -17,5 +17,5 @@ contract.
 
 ## tui-tetris implementation
 
-Lifecycle, queue capacities, scheduling, environment variables, logging,
+Step identity, event retention, lifecycle, queue capacities, scheduling, environment variables, logging,
 startup, and local validation: `docs/adapter-tui-tetris.md`.

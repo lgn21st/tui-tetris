@@ -1,11 +1,12 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 
+use tetris_adapter::adapter::server::MAX_INBOUND_LINE_BYTES;
 use tetris_adapter_protocol::protocol::{
     CommandMode, ObservationMessage, PROTOCOL_VERSION, PieceKindLower, RequestedRole,
     RotationLower, create_hello,
@@ -83,7 +84,7 @@ pub fn parse_observe_args(args: &[String]) -> Result<Option<ObserveConfig>> {
     Ok(Some(ObserveConfig { host, port }))
 }
 
-pub fn connect_observer(config: &ObserveConfig) -> Result<mpsc::Receiver<ObserveEvent>> {
+pub fn connect_observer(config: &ObserveConfig) -> Result<Observer> {
     let mut stream = TcpStream::connect((config.host.as_str(), config.port)).map_err(|e| {
         anyhow!(
             "observe: connect {}:{} failed: {}",
@@ -105,35 +106,124 @@ pub fn connect_observer(config: &ObserveConfig) -> Result<mpsc::Receiver<Observe
     stream.write_all(b"\n")?;
     stream.flush()?;
 
-    let (tx, rx) = mpsc::channel::<ObserveEvent>();
-    thread::spawn(move || {
-        let reader = BufReader::new(stream);
-        for line in reader.lines() {
-            let line = match line {
-                Ok(line) => line,
-                Err(e) => {
-                    let _ = tx.send(ObserveEvent::Error(format!("observe: read error: {}", e)));
-                    let _ = tx.send(ObserveEvent::Closed);
+    let shutdown = stream.try_clone()?;
+    // One welcome, one frame notification and one terminal signal can coexist.
+    let (tx, signals) = mpsc::sync_channel(3);
+    let latest = Arc::new(Mutex::new(None));
+    let slot = latest.clone();
+    let reader = thread::Builder::new()
+        .name("observe".into())
+        .spawn(move || {
+            let mut input = BufReader::new(stream);
+            let mut line = String::new();
+            let mut welcomed = false;
+            let end = loop {
+                line.clear();
+                // One byte beyond the payload must be the newline terminator.
+                match input
+                    .by_ref()
+                    .take((MAX_INBOUND_LINE_BYTES + 1) as u64)
+                    .read_line(&mut line)
+                {
+                    Ok(0) => break Signal::Closed,
+                    Err(e) => break Signal::Error(format!("observe: read error: {e}")),
+                    Ok(_) if !line.ends_with('\n') => {
+                        break Signal::Error("observe: oversized or incomplete frame".into());
+                    }
+                    Ok(_) => {}
+                }
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let signal = match parse_server_line(&line) {
+                    Some(ObserveEvent::Welcome) if !welcomed => {
+                        welcomed = true;
+                        Signal::Welcome
+                    }
+                    Some(ObserveEvent::Welcome) => {
+                        break Signal::Error("observe: duplicate welcome".into());
+                    }
+                    Some(ObserveEvent::Observation(obs)) => {
+                        if slot.lock().unwrap().replace(obs).is_some() {
+                            continue;
+                        }
+                        Signal::Frame
+                    }
+                    Some(ObserveEvent::Error(e)) => break Signal::Error(e),
+                    Some(ObserveEvent::Closed) => break Signal::Closed,
+                    None => continue,
+                };
+                if tx.send(signal).is_err() {
                     return;
                 }
             };
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(event) = parse_server_line(&line) {
-                let _ = tx.send(event);
-            }
-        }
-        let _ = tx.send(ObserveEvent::Closed);
-    });
+            let _ = input.get_ref().shutdown(std::net::Shutdown::Both);
+            let _ = tx.send(end);
+        })?;
+    Ok(Observer {
+        shutdown,
+        reader: Some(reader),
+        signals,
+        latest,
+    })
+}
 
-    Ok(rx)
+#[derive(Debug)]
+enum Signal {
+    Welcome,
+    Frame,
+    Error(String),
+    Closed,
+}
+
+#[derive(Debug)]
+pub struct Observer {
+    shutdown: TcpStream,
+    reader: Option<thread::JoinHandle<()>>,
+    signals: mpsc::Receiver<Signal>,
+    latest: Arc<Mutex<Option<ObservationMessage>>>,
+}
+
+impl Observer {
+    fn event(&self, signal: Signal) -> ObserveEvent {
+        match signal {
+            Signal::Welcome => ObserveEvent::Welcome,
+            Signal::Frame => ObserveEvent::Observation(
+                self.latest
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("one notification per occupied slot"),
+            ),
+            Signal::Error(e) => ObserveEvent::Error(e),
+            Signal::Closed => ObserveEvent::Closed,
+        }
+    }
+
+    pub fn try_recv(&self) -> Result<ObserveEvent, mpsc::TryRecvError> {
+        self.signals.try_recv().map(|signal| self.event(signal))
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> Result<ObserveEvent, mpsc::RecvTimeoutError> {
+        self.signals
+            .recv_timeout(timeout)
+            .map(|signal| self.event(signal))
+    }
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        let _ = self.shutdown.shutdown(std::net::Shutdown::Both);
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
 }
 
 pub fn connect_observer_with_retry(
     config: &ObserveConfig,
     policy: ObserveReconnectPolicy,
-) -> Result<(mpsc::Receiver<ObserveEvent>, Option<ObservationMessage>)> {
+) -> Result<(Observer, Option<ObservationMessage>)> {
     let max_attempts = policy.max_attempts.max(1);
     let mut last_error = anyhow!("observe: reconnect attempts exhausted");
 
@@ -263,10 +353,7 @@ fn rotation_from_lower(value: RotationLower) -> Rotation {
     }
 }
 
-pub fn wait_for_welcome(
-    rx: &mpsc::Receiver<ObserveEvent>,
-    timeout: Duration,
-) -> Result<Option<ObservationMessage>> {
+pub fn wait_for_welcome(rx: &Observer, timeout: Duration) -> Result<Option<ObservationMessage>> {
     let deadline = std::time::Instant::now() + timeout;
     let mut got_welcome = false;
     let mut first_obs: Option<ObservationMessage> = None;
@@ -533,4 +620,88 @@ mod tests {
         let err = connect_observer_with_retry(&cfg, policy).unwrap_err();
         assert!(err.to_string().contains("after 2 attempts"));
     }
+}
+
+#[cfg(test)]
+mod lifecycle {
+    use super::*;
+
+    fn pair() -> (std::net::TcpListener, ObserveConfig) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (
+            listener,
+            ObserveConfig {
+                host: "127.0.0.1".into(),
+                port,
+            },
+        )
+    }
+
+    #[test]
+    fn dropping_idle_observer_closes_tcp_reader() {
+        let (listener, config) = pair();
+        let rx = connect_observer(&config).unwrap();
+        let mut peer = BufReader::new(listener.accept().unwrap().0);
+        peer.get_ref()
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        peer.read_line(&mut String::new()).unwrap();
+        drop(rx);
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn accepts_maximum_payload_before_newline() {
+        let (listener, config) = pair();
+        let rx = connect_observer(&config).unwrap();
+        let mut peer = listener.accept().unwrap().0;
+        let mut frame = br#"{"type":"welcome"}"#.to_vec();
+        frame.resize(65536, b' ');
+        frame.push(b'\n');
+        peer.write_all(&frame).unwrap();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(1)),
+            Ok(ObserveEvent::Welcome)
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_unterminated_frame() {
+        let (listener, config) = pair();
+        let rx = connect_observer(&config).unwrap();
+        let mut peer = listener.accept().unwrap().0;
+        peer.write_all(&vec![b'x'; 65537]).unwrap();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(1)),
+            Ok(ObserveEvent::Error(_))
+        ));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn slow_observer_receives_only_latest_frame_before_close() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = ObserveConfig {
+        host: "127.0.0.1".into(),
+        port: listener.local_addr().unwrap().port(),
+    };
+    let mut rx = connect_observer(&config).unwrap();
+    let mut peer = BufReader::new(listener.accept().unwrap().0);
+    peer.read_line(&mut String::new()).unwrap();
+    let session = tetris_session::engine::session::SessionRuntime::new(1);
+    for seq in 1..=32 {
+        let obs = tetris_adapter::adapter::observation::build_observation(
+            seq,
+            seq,
+            session.snapshot(),
+            &[],
+        );
+        writeln!(peer.get_mut(), "{}", serde_json::to_string(&obs).unwrap()).unwrap();
+    }
+    peer.get_ref().shutdown(std::net::Shutdown::Write).unwrap();
+    rx.reader.take().unwrap().join().unwrap();
+    assert!(matches!(rx.try_recv(),Ok(ObserveEvent::Observation(obs)) if obs.logical_step==32));
+    assert!(matches!(rx.try_recv(), Ok(ObserveEvent::Closed)));
 }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Refresh cached boards across episode changes even when the board revision repeats. Older TTR2 recordings affected by stale boards can now report a verification mismatch.
+- Share live step execution with TCP fixtures. Preserve the completed step's events across reads and compute one identity for successful batch replies.
+- Bound observer frames and pending notifications, close idle readers on disconnect and skip active-frame fingerprint calculation.
+
 - Playfield and HUD previews are drawn with layered Kitty graphics instead of character cells (`docs/kitty-graphics.md`); the game refuses to start without a pixel backend
 - Layers split by change frequency: opaque board (`z=0`, RGB) on a lock or clear, transparent motion (`z=1`, RGBA) per piece movement, plus native-size HOLD/NEXT sprites at half a board mino
 - The frame hugs the pixel grid, so minos are exact squares (19 text rows for 20 minos on an 8x17 cell, image sent at device resolution); cells fill their band edge to edge and one painter covers falling and locked pieces

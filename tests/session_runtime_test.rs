@@ -104,3 +104,40 @@ fn equal_session_inputs_produce_equal_snapshots() {
         assert_eq!(TICK_MS, 16);
     }
 }
+
+#[test]
+fn cached_snapshot_matches_full_projection_across_restarts() {
+    use GameAction::*;
+    for seed in 1..=32 {
+        let mut session = SessionRuntime::new(seed);
+        for input in [
+            StepInput::default().with_local(HardDrop),
+            StepInput::default()
+                .with_local(Restart)
+                .with_local(MoveLeft)
+                .with_local(HardDrop),
+            StepInput::default(),
+            StepInput::default()
+                .with_remote(GameCommand::action(Restart))
+                .with_local(HardDrop),
+            StepInput::default().with_local(Pause),
+            StepInput::default().with_local(Pause).with_local(HardDrop),
+        ] {
+            session.transition(&input);
+            let mut full = tetris_core::core::GameSnapshot::default();
+            session.game().snapshot_into(&mut full);
+            assert_eq!(session.snapshot(), &full);
+        }
+    }
+}
+
+#[test]
+fn event_limit_does_not_limit_gameplay() {
+    let mut session = SessionRuntime::new(1);
+    let mut input = StepInput::default();
+    input.local.extend([GameAction::HardDrop; 6]);
+    let result = session.transition(&input);
+    assert_eq!(session.snapshot().board_id, 6);
+    assert_eq!(result.events.len(), 4);
+    assert!(session.transition(&StepInput::default()).events.is_empty());
+}

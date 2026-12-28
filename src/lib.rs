@@ -5,7 +5,7 @@
 //! and external AI control.
 //!
 //! Gameplay, session, adapter, and terminal APIs live in their dedicated
-//! workspace crates. This root library owns only application commands, replay
+//! workspace crates. This root library owns live orchestration, application commands, replay
 //! commands, and the observer client.
 //!
 //! # Quick Start
@@ -52,3 +52,4 @@ pub mod app_cli;
 pub mod graphics;
 pub mod observe;
 pub mod replay_cli;
+pub mod runtime;

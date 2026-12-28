@@ -12,12 +12,11 @@ use arrayvec::ArrayVec;
 use crossterm::event::{self, Event, KeyEventKind};
 
 use tetris_adapter::adapter::Adapter;
-use tetris_adapter::adapter::game_loop::step_session;
 use tetris_adapter::adapter::observation_schedule::ObservationSchedule;
-use tetris_core::core::{GameSnapshot, GameState};
+use tetris_core::core::GameSnapshot;
 use tetris_core::types::{GameAction, TICK_MS};
 use tetris_session::engine::fixed_step::FixedStepClock;
-use tetris_session::engine::session::SessionRuntime;
+use tetris_session::engine::session::{MAX_LOCAL_ACTIONS_PER_STEP, SessionRuntime};
 use tetris_terminal::input::{InputCommand, InputHandler, map_input_command};
 use tetris_terminal::term::AdapterStatusView;
 use tetris_terminal::term::{
@@ -33,6 +32,7 @@ use tui_tetris::observe::{
     parse_observe_args, snapshot_from_observation,
 };
 use tui_tetris::replay_cli::{parse_replay_args, run_replay_command};
+use tui_tetris::runtime::step_session;
 
 const MAX_CATCH_UP_STEPS: u32 = 8;
 
@@ -118,8 +118,8 @@ fn run_observe(config: tui_tetris::observe::ObserveConfig) -> Result<()> {
             while let Ok(event) = rx.try_recv() {
                 match event {
                     ObserveEvent::Observation(obs) => {
-                        latest_obs = Some(obs.clone());
                         snap = snapshot_from_observation(&obs);
+                        latest_obs = Some(obs);
                         dirty = true;
                     }
                     ObserveEvent::Error(_) | ObserveEvent::Closed => {
@@ -127,9 +127,10 @@ fn run_observe(config: tui_tetris::observe::ObserveConfig) -> Result<()> {
                             Ok((new_rx, first_obs_after_reconnect)) => {
                                 rx = new_rx;
                                 latest_obs = first_obs_after_reconnect;
-                                if let Some(obs) = latest_obs.as_ref() {
-                                    snap = snapshot_from_observation(obs);
-                                }
+                                snap = latest_obs
+                                    .as_ref()
+                                    .map(snapshot_from_observation)
+                                    .unwrap_or_default();
                                 dirty = true;
                             }
                             Err(e) => {
@@ -312,7 +313,7 @@ fn run(term: &mut TerminalRenderer, graphics: &mut Graphics) -> Result<()> {
         listen_addr,
     };
     let mut observations = ObservationSchedule::from_env(session.snapshot());
-    let mut pending_local_actions = ArrayVec::<GameAction, 64>::new();
+    let mut pending_local_actions = ArrayVec::<GameAction, MAX_LOCAL_ACTIONS_PER_STEP>::new();
 
     let tick_duration = Duration::from_millis(TICK_MS as u64);
     let mut clock = FixedStepClock::new(tick_duration, MAX_CATCH_UP_STEPS);
@@ -339,10 +340,12 @@ fn run(term: &mut TerminalRenderer, graphics: &mut Graphics) -> Result<()> {
         }
 
         let now_ms = render_epoch.elapsed().as_millis() as u64;
-        let is_static = session.game().paused() || session.game().game_over();
-        let fingerprint = render_fingerprint(session.game(), &adapter_view, Viewport::new(w, h));
-
-        if render_throttle.should_render(now_ms, fingerprint, is_static) {
+        if render_throttle.should_render(
+            now_ms,
+            session.snapshot(),
+            &adapter_view,
+            Viewport::new(w, h),
+        ) {
             let model = GameViewModel::new(
                 *session.snapshot(),
                 Some(HudOverlay::from_adapter(&adapter_view)),
@@ -455,7 +458,7 @@ fn run(term: &mut TerminalRenderer, graphics: &mut Graphics) -> Result<()> {
             let mut local_actions = if step_index == 0 {
                 std::mem::take(&mut pending_local_actions)
             } else {
-                ArrayVec::<GameAction, 64>::new()
+                ArrayVec::<GameAction, MAX_LOCAL_ACTIONS_PER_STEP>::new()
             };
             for action in input_handler.update(TICK_MS) {
                 let _ = local_actions.try_push(action);
@@ -470,70 +473,6 @@ fn run(term: &mut TerminalRenderer, graphics: &mut Graphics) -> Result<()> {
             );
         }
     }
-}
-
-fn render_fingerprint(
-    game_state: &GameState,
-    adapter: &AdapterStatusView,
-    viewport: Viewport,
-) -> u64 {
-    // FNV-1a 64-bit over render-relevant fields only.
-    let mut hash = 0xcbf29ce484222325_u64;
-    let mut push_u64 = |value: u64| {
-        for byte in value.to_le_bytes() {
-            hash ^= byte as u64;
-            hash = hash.wrapping_mul(0x00000100000001B3);
-        }
-    };
-
-    push_u64(viewport.width as u64);
-    push_u64(viewport.height as u64);
-    push_u64(game_state.board_id() as u64);
-    push_u64(game_state.episode_id() as u64);
-    push_u64(game_state.piece_id() as u64);
-    push_u64(game_state.active_id() as u64);
-    push_u64(game_state.step_in_piece() as u64);
-    push_u64(game_state.score() as u64);
-    push_u64(game_state.level() as u64);
-    push_u64(game_state.lines() as u64);
-    push_u64(game_state.can_hold() as u64);
-    push_u64(game_state.paused() as u64);
-    push_u64(game_state.game_over() as u64);
-    push_u64(
-        game_state
-            .hold_piece()
-            .map(|piece| piece as u64)
-            .unwrap_or(u64::MAX),
-    );
-    for piece in game_state.next_queue().iter().copied() {
-        push_u64(piece as u64);
-    }
-
-    push_u64(adapter.enabled as u64);
-    push_u64(adapter.client_count as u64);
-    push_u64(adapter.streaming_count as u64);
-    push_u64(adapter.controller_id.unwrap_or(usize::MAX) as u64);
-    push_u64(adapter.pid as u64);
-    if let Some(addr) = adapter.listen_addr {
-        push_u64(addr.ip().is_ipv4() as u64);
-        match addr.ip() {
-            std::net::IpAddr::V4(ip) => {
-                for byte in ip.octets() {
-                    push_u64(byte as u64);
-                }
-            }
-            std::net::IpAddr::V6(ip) => {
-                for segment in ip.segments() {
-                    push_u64(segment as u64);
-                }
-            }
-        }
-        push_u64(addr.port() as u64);
-    } else {
-        push_u64(u64::MAX);
-    }
-
-    hash
 }
 
 fn game_view_from_env(graphics: &Graphics) -> GameView {
@@ -555,53 +494,4 @@ fn game_view_from_env(graphics: &Graphics) -> GameView {
         .with_anchor_y(anchor_y)
         .with_well_cells(graphics.well_cells())
         .with_preview_cells(preview_hold, preview_next)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn adapter_view() -> AdapterStatusView {
-        AdapterStatusView {
-            enabled: true,
-            client_count: 0,
-            controller_id: None,
-            streaming_count: 0,
-            pid: 1,
-            listen_addr: None,
-        }
-    }
-
-    #[test]
-    fn render_fingerprint_changes_with_render_relevant_state() {
-        let mut game = GameState::new(1);
-        game.start();
-        let adapter = adapter_view();
-        let viewport = Viewport::new(80, 24);
-        let before = render_fingerprint(&game, &adapter, viewport);
-
-        game.tick(TICK_MS, false);
-
-        assert_ne!(render_fingerprint(&game, &adapter, viewport), before);
-    }
-
-    #[test]
-    fn render_fingerprint_includes_adapter_hud_and_viewport() {
-        let mut game = GameState::new(1);
-        game.start();
-        let adapter = adapter_view();
-        let baseline = render_fingerprint(&game, &adapter, Viewport::new(80, 24));
-
-        let mut connected = adapter;
-        connected.client_count = 1;
-
-        assert_ne!(
-            render_fingerprint(&game, &connected, Viewport::new(80, 24)),
-            baseline
-        );
-        assert_ne!(
-            render_fingerprint(&game, &adapter, Viewport::new(100, 30)),
-            baseline
-        );
-    }
 }

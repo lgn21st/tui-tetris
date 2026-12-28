@@ -133,3 +133,25 @@ fn command_batch_obeys_session_capacity_without_heap_growth() {
     let result = session.transition(&batch);
     assert_eq!(result.command_outcomes.len(), 1);
 }
+
+#[test]
+fn replay_restart_with_same_board_revision_matches_full_projection() {
+    use GameAction::*;
+    let tape = ReplayTape::record(
+        1,
+        [
+            StepInput::default().with_local(HardDrop),
+            StepInput::default()
+                .with_local(Restart)
+                .with_local(MoveLeft)
+                .with_local(HardDrop),
+            StepInput::default(),
+        ],
+    );
+    let decoded = ReplayTape::decode(&tape.encode()).unwrap();
+    let session = replay_and_verify(&decoded).unwrap();
+    let mut full = tetris_core::core::GameSnapshot::default();
+    session.game().snapshot_into(&mut full);
+    assert_eq!(decoded.final_snapshot(), &full);
+    assert_eq!(session.snapshot(), &full);
+}

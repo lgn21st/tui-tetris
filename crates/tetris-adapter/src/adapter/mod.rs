@@ -78,9 +78,9 @@
 mod client_mailbox;
 pub mod command_apply;
 mod framing;
-pub mod game_loop;
 pub mod observation;
 pub mod observation_schedule;
+pub mod replies;
 pub mod runtime;
 pub mod server;
 pub mod server_config;
