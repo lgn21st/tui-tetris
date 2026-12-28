@@ -9,3 +9,6 @@ arrayvec.workspace = true
 crossterm.workspace = true
 flate2.workspace = true
 tetris-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }

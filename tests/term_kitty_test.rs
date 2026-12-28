@@ -15,7 +15,7 @@ use tetris_terminal::term::kitty::{
 
 const ESC: u8 = 0x1b;
 
-fn env_from(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+fn env_from(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> + use<> {
     let map: HashMap<String, String> = pairs
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
@@ -139,42 +139,53 @@ fn decoded_image(out: &[u8]) -> (String, Vec<u8>) {
 // ---------------------------------------------------------------- detection
 
 #[test]
-fn terminal_detection_is_strict_about_kitty_support() {
-    let cases: Vec<(Vec<(&str, &str)>, bool)> = vec![
-        (vec![("TERM_PROGRAM", "ghostty")], true),
-        (vec![("GHOSTTY_RESOURCES_DIR", "/ghostty")], true),
-        (vec![("TERM", "xterm-kitty")], true),
-        (vec![("KITTY_WINDOW_ID", "1")], true),
-        (vec![("TERM_PROGRAM", "WezTerm")], true),
-        (vec![("TERM_PROGRAM", "rio")], true),
-        (vec![("TUI_TETRIS_GRAPHICS", "kitty")], true),
-        (vec![("TERM", "xterm-256color")], false),
-        (vec![("TERM", "dumb")], false),
-        (vec![], false),
-    ];
-    for (env, expected) in cases {
-        assert_eq!(
-            detect(&env_from(&env)).is_some(),
-            expected,
-            "env {env:?} should{} select kitty graphics",
-            if expected { "" } else { " not" }
+fn automatic_detection_uses_the_reply_regardless_of_terminal_identity() {
+    for name in ["rex", "ghostty", "WezTerm", "rio", "unknown", ""] {
+        let env = env_from(&[("TERM_PROGRAM", name), ("TERM", "xterm-256color")]);
+        assert_eq!(detect(&env, |_| Ok(())).unwrap(), support());
+        assert!(detect(&env, |_| Err("no reply".into())).is_err());
+    }
+    let env = env_from(&[
+        ("KITTY_WINDOW_ID", "1"),
+        ("TERM", "xterm-kitty"),
+        ("GHOSTTY_RESOURCES_DIR", "/ghostty"),
+    ]);
+    assert!(detect(&env, |_| Err("no reply".into())).is_err());
+}
+
+#[test]
+fn manual_graphics_policy_skips_the_probe() {
+    for mode in ["off", "none", "never", "0", "false"] {
+        assert!(
+            detect(&env_from(&[("TUI_TETRIS_GRAPHICS", mode)]), |_| panic!(
+                "disabled"
+            ))
+            .is_err()
         );
     }
-    assert_eq!(
-        detect(&env_from(&[("TUI_TETRIS_GRAPHICS", "off")])),
-        None,
-        "an explicit opt-out wins"
-    );
-    assert_eq!(
-        detect(&env_from(&[
-            ("TERM_PROGRAM", "ghostty"),
-            ("TMUX", "/tmp/t,1,0")
-        ])),
-        Some(KittySupport {
-            tmux_passthrough: true
-        }),
-        "tmux needs the passthrough envelope"
-    );
+    for mode in ["kitty", "on", "force", "1", "true"] {
+        let env = env_from(&[("TUI_TETRIS_GRAPHICS", mode), ("TMUX", "session")]);
+        assert!(detect(&env, |_| panic!("forced")).unwrap().tmux_passthrough);
+    }
+}
+
+#[test]
+fn probe_uses_the_same_framing_as_rendering() {
+    for marker in [
+        ("TMUX", "session"),
+        ("TERM", "screen-256color"),
+        ("TERM", "tmux-256color"),
+        ("STY", "session"),
+    ] {
+        let mut queried = None;
+        let route = detect(&env_from(&[marker]), |support| {
+            queried = Some(support);
+            Ok(())
+        })
+        .unwrap();
+        assert!(route.tmux_passthrough);
+        assert_eq!(queried, Some(route));
+    }
 }
 
 // ------------------------------------------------------------------ encoder

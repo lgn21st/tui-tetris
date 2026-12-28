@@ -719,6 +719,7 @@ dependencies = [
  "arrayvec",
  "crossterm",
  "flate2",
+ "rustix",
  "tetris-core",
 ]
 

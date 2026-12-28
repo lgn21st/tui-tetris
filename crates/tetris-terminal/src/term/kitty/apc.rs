@@ -268,7 +268,7 @@ pub(crate) fn push_move_to(out: &mut Vec<u8>, column: u16, row: u16) {
     out.push(b'H');
 }
 
-fn begin_apc(out: &mut Vec<u8>, tmux_passthrough: bool) {
+pub(super) fn begin_apc(out: &mut Vec<u8>, tmux_passthrough: bool) {
     if tmux_passthrough {
         out.extend_from_slice(b"\x1bPtmux;");
         // The inner APC introducer, with its ESC doubled for tmux.
@@ -278,7 +278,7 @@ fn begin_apc(out: &mut Vec<u8>, tmux_passthrough: bool) {
     }
 }
 
-fn end_apc(out: &mut Vec<u8>, tmux_passthrough: bool) {
+pub(super) fn end_apc(out: &mut Vec<u8>, tmux_passthrough: bool) {
     if tmux_passthrough {
         out.extend_from_slice(b"\x1b\x1b\\");
         out.extend_from_slice(b"\x1b\\");

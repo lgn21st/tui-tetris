@@ -8,7 +8,7 @@
 
 use tetris_core::core::GameSnapshot;
 use tetris_terminal::term::kitty::{
-    KittySupport, PreviewRenderer, WellGeometry, WellRenderer, detect,
+    KittySupport, PreviewRenderer, WellGeometry, WellRenderer, detect, probe,
 };
 use tetris_terminal::term::{
     GameView, TerminalRenderer, Viewport, detect_window_metrics, squarest_cell_size,
@@ -105,34 +105,7 @@ impl Graphics {
     /// swallows passthrough, or when the cell grid cannot be measured - all of
     /// which would leave the well blank.
     pub fn from_env() -> Result<Self, GraphicsUnavailable> {
-        let tmux = tmux_probe();
-        let forced = std::env::var("TUI_TETRIS_GRAPHICS")
-            .map(|value| value.trim().to_ascii_lowercase())
-            .unwrap_or_default();
-        if matches!(forced.as_str(), "off" | "none" | "never" | "0" | "false") {
-            return Err(GraphicsUnavailable(
-                "TUI_TETRIS_GRAPHICS=off: the playfield is graphics-only".to_string(),
-            ));
-        }
-
-        let Some(support) = detect(&|key| outer_env_key(&tmux, key)) else {
-            return Err(GraphicsUnavailable(format!(
-                "this terminal does not implement the Kitty graphics protocol (TERM={}, TERM_PROGRAM={})",
-                std::env::var("TERM").unwrap_or_default(),
-                std::env::var("TERM_PROGRAM").unwrap_or_default(),
-            )));
-        };
-
-        let forced = matches!(forced.as_str(), "kitty" | "on" | "force" | "1" | "true");
-        if !forced
-            && let Some(probe) = tmux.as_ref()
-            && !probe.passthrough_enabled()
-        {
-            return Err(GraphicsUnavailable(
-                "tmux allow-passthrough is off (set -g allow-passthrough on)".to_string(),
-            ));
-        }
-
+        let support = detect(&|key| std::env::var(key).ok(), probe).map_err(GraphicsUnavailable)?;
         let display = Display::detect().ok_or_else(|| {
             GraphicsUnavailable(
                 "the terminal did not report its pixel size (TIOCGWINSZ), so minos cannot be sized"
@@ -236,92 +209,6 @@ impl Graphics {
     }
 }
 
-/// Result of asking tmux about the attached client.
-pub struct TmuxProbe {
-    client_termname: Option<String>,
-    allow_passthrough: Option<String>,
-}
-
-impl TmuxProbe {
-    fn passthrough_enabled(&self) -> bool {
-        matches!(self.allow_passthrough.as_deref(), Some("on") | Some("all"))
-    }
-}
-
-fn tmux_query(args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("tmux")
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if text.is_empty() { None } else { Some(text) }
-}
-
-/// Query tmux for the pane's passthrough setting and the outer terminal name.
-///
-/// `None` outside tmux. `TUI_TETRIS_TMUX_PASSTHROUGH` and
-/// `TUI_TETRIS_TMUX_CLIENT` override the queries, which helps when `tmux` is not
-/// on `PATH`, the option is set per pane, or a harness needs to emulate a pane.
-pub fn tmux_probe() -> Option<TmuxProbe> {
-    std::env::var_os("TMUX")?;
-    let override_of = |key: &str, args: &[&str]| {
-        std::env::var(key)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| tmux_query(args).unwrap_or_default())
-    };
-    Some(TmuxProbe {
-        client_termname: Some(override_of(
-            "TUI_TETRIS_TMUX_CLIENT",
-            &["display-message", "-p", "#{client_termname}"],
-        ))
-        .filter(|value| !value.is_empty()),
-        allow_passthrough: Some(override_of(
-            "TUI_TETRIS_TMUX_PASSTHROUGH",
-            &["show", "-gv", "allow-passthrough"],
-        ))
-        .filter(|value| !value.is_empty()),
-    })
-}
-
-/// Resolve one environment key, preferring the outer terminal's identity when
-/// running inside tmux (tmux overwrites `TERM`/`TERM_PROGRAM` for the pane).
-fn outer_env_key(tmux: &Option<TmuxProbe>, key: &str) -> Option<String> {
-    if let Some(probe) = tmux {
-        let client = probe.client_termname.as_deref();
-        match key {
-            "TERM" => {
-                return client
-                    .map(str::to_string)
-                    .or_else(|| std::env::var(key).ok());
-            }
-            "TERM_PROGRAM" => {
-                if let Some(program) = client.and_then(outer_program) {
-                    return Some(program.to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    std::env::var(key).ok()
-}
-
-fn outer_program(client_termname: &str) -> Option<&'static str> {
-    let name = client_termname.to_ascii_lowercase();
-    if name.contains("ghostty") {
-        Some("ghostty")
-    } else if name.contains("wezterm") {
-        Some("WezTerm")
-    } else if name.contains("rio") {
-        Some("rio")
-    } else {
-        None
-    }
-}
-
 fn cell_pixels_from_env() -> Option<(u16, u16)> {
     let read = |key: &str| {
         std::env::var(key)
@@ -338,13 +225,6 @@ fn cell_pixels_from_env() -> Option<(u16, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tmux_client_names_map_to_their_terminal() {
-        assert_eq!(outer_program("xterm-ghostty"), Some("ghostty"));
-        assert_eq!(outer_program("xterm-kitty"), None);
-        assert_eq!(outer_program("screen-256color"), None);
-    }
 
     fn display(cell_px: (u16, u16), window_px: (u32, u32), window_cells: (u32, u32)) -> Display {
         Display {

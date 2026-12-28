@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Probe Kitty graphics on Unix at startup, including Rex. Removed terminal allowlists and the TUI_TETRIS_TMUX_CLIENT override.
+
 - Removed the standalone `input-test` key logger and unused Rust helpers `GameState::hold_piece`, `Board::is_out_of_bounds` and `KittyEscapeWriter::delete_image`. Read `GameSnapshot::hold` and use `Board::get` for bounds checks.
 - Refresh cached boards across episode changes even when the board revision repeats. Older TTR2 recordings affected by stale boards can now report a verification mismatch.
 - Share live step execution with TCP fixtures. Preserve the completed step's events across reads and compute one identity for successful batch replies.

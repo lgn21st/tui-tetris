@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import base64
 import errno
+import re
 import zlib
 import fcntl
 import os
@@ -223,6 +224,49 @@ def spawn_on_pty(binary: str, env: dict[str, str], cols: int, rows: int, px_w: i
             os._exit(127 if exc else 1)
     os.close(slave)
     return pid, master
+
+
+def answer_probe(fd: int, tmux: bool, reply: str) -> None:
+    """Check the exact query before letting the renderer enter the alternate screen."""
+    query = bytearray()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and len(query) < 1024:
+        if not select.select([fd], [], [], 0.05)[0]:
+            continue
+        try:
+            part = os.read(fd, 1024)
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                break
+            raise
+        if not part:
+            break
+        query.extend(part)
+        payload = b"".join(map(unwrap, envelopes(query))) if tmux else bytes(query)
+        if not payload.endswith(b"\x1b[c"):
+            continue
+        match = re.fullmatch(
+            rb"\x1b_Ga=q,i=([1-9]\d*),s=1,v=1,t=d,f=24;AAAA\x1b\\\x1b\[c", payload
+        )
+        if not match:
+            break
+        # An empty DA-like sequence must not terminate the probe.
+        if reply == "empty-da":
+            os.write(fd, b"\x1b[?c")
+        if reply == "timeout":
+            return
+        if reply == "da-first":
+            os.write(fd, b"\x1b[?62;22c\x1b_Gi=" + match[1] + b";OK\x1b\\")
+            return
+        if reply != "da-only":
+            image_id = int(match[1]) + int(reply == "wrong-id")
+            status = "EINVAL" if reply == "error" else "OK"
+            os.write(fd, f"\x1b_Gi={image_id};{status}".encode())
+            time.sleep(0.01)  # split the reply across reads
+            os.write(fd, b"\x1b\\")
+        os.write(fd, b"\x1b[?62;22c")
+        return
+    raise RuntimeError(f"missing or invalid graphics query: {query[:160]!r}")
 
 
 def drain(fd: int, deadline: float) -> bytes:
@@ -463,6 +507,7 @@ def main() -> int:
     parser.add_argument("--rows", type=int, default=24)
     parser.add_argument("--px-w", type=int, default=640)
     parser.add_argument("--px-h", type=int, default=408)
+    parser.add_argument("--reply", choices=["ok", "empty-da", "da-first", "da-only", "wrong-id", "error", "timeout"], default="ok")
     args = parser.parse_args()
 
     env = dict(os.environ)
@@ -473,28 +518,17 @@ def main() -> int:
     env["TETRIS_AI_DISABLED"] = "1"
     env.pop("TMUX", None)
     env.pop("STY", None)
+    env.pop("TUI_TETRIS_TMUX_PASSTHROUGH", None)
+    env["TERM"] = "xterm-256color"
+    env["TERM_PROGRAM"] = "rex" if args.reply == "ok" else "ghostty"
     if args.tmux:
-        # Emulate Ghostty behind tmux: the pane reports tmux, the outer
-        # terminal identity survives only in the GHOSTTY_* paths.
-        env["TERM"] = "screen-256color"
-        env["TERM_PROGRAM"] = "tmux"
-        env["TMUX"] = "/tmp/tmux-smoke,1,0"
-        # Emulate a pane whose outer terminal is Ghostty with passthrough on,
-        # instead of depending on this machine's tmux server settings.
-        env["TUI_TETRIS_TMUX_CLIENT"] = "xterm-ghostty"
-        env["TUI_TETRIS_TMUX_PASSTHROUGH"] = "on"
-        env.pop("GHOSTTY_RESOURCES_DIR", None)
-    else:
-        # A plain kitty-graphics terminal, so detection does not treat the pane
-        # as a multiplexer.
-        env["TERM"] = "xterm-ghostty"
-        env["TERM_PROGRAM"] = "ghostty"
-        env.pop("GHOSTTY_RESOURCES_DIR", None)
-        env.pop("TUI_TETRIS_TMUX_CLIENT", None)
-        env.pop("TUI_TETRIS_TMUX_PASSTHROUGH", None)
+        env.update(TERM="screen-256color", TERM_PROGRAM="tmux",
+                   TMUX="/tmp/tmux-smoke,1,0", TUI_TETRIS_TMUX_PASSTHROUGH="on")
 
     pid, master = spawn_on_pty(args.binary, env, args.cols, args.rows, args.px_w, args.px_h)
     try:
+        if args.graphics == "auto":
+            answer_probe(master, args.tmux, args.reply)
         data = drain(master, time.time() + args.frames_ms / 1000.0)
         try:
             os.write(master, b"q")
@@ -509,6 +543,13 @@ def main() -> int:
             pass
         os.waitpid(pid, 0)
         os.close(master)
+
+    if args.graphics == "auto" and args.reply not in ("ok", "empty-da"):
+        if b"\x1b[?1049h" in data or b"Kitty" not in data:
+            print(f"FAIL: expected probe refusal, got {data[:160]!r}")
+            return 1
+        print(f"OK: refused graphics after {args.reply}")
+        return 0
 
     if args.graphics == "off":
         # The playfield is graphics-only, so refusing to start is the contract.

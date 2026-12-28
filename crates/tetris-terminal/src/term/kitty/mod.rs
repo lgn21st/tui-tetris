@@ -9,7 +9,7 @@ mod well;
 
 pub use apc::{BASE64_CHUNK, KittyEscapeWriter};
 pub use canvas::{PixelCanvas, PixelFormat};
-pub use capability::{KittySupport, detect};
+pub use capability::{KittySupport, detect, probe};
 pub use well::{
     PREVIEW_COLS, PreviewRenderer, WellGeometry, WellRenderer, board_hash, motion_hash,
 };

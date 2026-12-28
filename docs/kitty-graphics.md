@@ -50,19 +50,25 @@ anchors, bottom-anchored so the combo/B2B rows never move a sprite.
 A full-screen text redraw emits `CSI 2J`, which also clears images, so
 `Graphics::invalidate()` forces the next sync to resend.
 
-## tmux
+## Startup detection
 
-tmux does not render graphics itself; it forwards them only through
-`set -g allow-passthrough on`, wrapping each command in
-`ESC Ptmux; <payload with every ESC doubled> ESC \`. One envelope per command,
-because a single envelope for a chunked image overflows what tmux buffers and is
-dropped silently. The game checks `tmux show -gv allow-passthrough` at startup
-and refuses to start when it is off.
+On Unix, run `cargo run -- diagnostic` directly in an interactive terminal.
+The game sends a [Kitty query](https://sw.kovidgoyal.net/kitty/graphics-protocol/)
+for a 1×1 RGB image without displaying it, followed by a primary device attributes
+request. Only a matching image ID and `OK` before the device attributes reply
+confirm support. The read stops after 500 ms or 1024 bytes at most. Automatic
+detection requires terminal output and a controlling tty. Play also needs pixel
+metrics. `TUI_TETRIS_CELL_PX_W` and `TUI_TETRIS_CELL_PX_H` override cell size.
 
-`TUI_TETRIS_TMUX_PASSTHROUGH=on|off` and `TUI_TETRIS_TMUX_CLIENT=xterm-ghostty`
-override the probes (useful for harnesses). Detection covers kitty, Ghostty,
-WezTerm and Rio; `TUI_TETRIS_GRAPHICS=kitty` forces it, `=off` disables it, and
-`TUI_TETRIS_CELL_PX_W`/`_H` override the measured cell size.
+For tmux, enable `set -g allow-passthrough on`. The query and rendering use
+the same passthrough route, with a separate envelope per command to avoid
+overflowing the tmux buffer. `TUI_TETRIS_TMUX_PASSTHROUGH=off` blocks this
+route in automatic mode. Terminal names and tmux settings cannot confirm
+that replies reach the game.
+
+`TUI_TETRIS_GRAPHICS=kitty` skips the probe for known compatible terminals
+that filter replies or lack Unix tty support. `TUI_TETRIS_GRAPHICS=off`
+disables graphics and prevents interactive play.
 
 ## Cost
 
