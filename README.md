@@ -2,7 +2,8 @@
 
 High-performance TUI Tetris with external AI control.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+Interactive play and observation require a terminal with [Kitty graphics support](docs/kitty-graphics.md).
+Use `cargo run -- diagnostic` to check the backend.
 
 ## Quick Start
 
@@ -27,7 +28,7 @@ a fixed `--budget-lines` / `--budget-pieces` instead.
 | Key | Action |
 |------|------|
 | `← →` / `A D` / `h l` | Move |
-| `↑` / `W` | Rotate CW |
+| `↑` / `W` / `k` | Rotate CW |
 | `Z` / `Y` | Rotate CCW |
 | `↓` / `S` / `j` | Soft drop |
 | `Space` | Hard drop |
@@ -36,23 +37,12 @@ a fixed `--budget-lines` / `--budget-pieces` instead.
 | `R` | Restart |
 | `Q` / `Ctrl+C` | Quit |
 
-## Docs
+## Documentation
 
-- Portable rules: `protocol/rules/`
-- Local timing/input: `docs/rules-spec.md`
-- Adapter protocol: `protocol/adapter/`
-- Local adapter profile: `docs/adapter-tui-tetris.md`
-- Architecture: `docs/architecture.md`
-- Workflow: `AGENTS.md`
-
-## Layout
-
-```
-crates/tetris-{core,session,adapter-protocol,adapter,terminal}
-protocol/{adapter,rules}
-src/{main,observe,replay_cli,app_cli}.rs
-```
+- [Game rules](protocol/rules/README.md) and [local timing and input](docs/rules-spec.md)
+- [AI protocol and server configuration](docs/adapter.md)
+- [Architecture](docs/architecture.md) and [development workflow](docs/development-workflow.md)
 
 ## License
 
-[MIT](https://opensource.org/licenses/MIT)
+[MIT](LICENSE)

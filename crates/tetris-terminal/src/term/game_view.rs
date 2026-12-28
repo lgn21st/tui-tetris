@@ -7,7 +7,8 @@ use tetris_core::core::GameSnapshot;
 use tetris_core::types::{BOARD_HEIGHT, BOARD_WIDTH, PieceKind};
 
 const PAGE_BG: Rgb = Rgb::new(16, 16, 16);
-const WELL_BG: Rgb = Rgb::new(28, 28, 28);
+/// Shared backdrop color for the text pass and the top of the board gradient.
+pub const WELL_BG: Rgb = Rgb::new(28, 28, 28);
 const RIM: Rgb = Rgb::new(46, 46, 46);
 const RIM_CLEAR: Rgb = Rgb::new(72, 72, 72);
 const LABEL: Rgb = Rgb::new(168, 168, 168);

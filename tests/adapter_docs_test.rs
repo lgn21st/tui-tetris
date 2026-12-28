@@ -158,6 +158,8 @@ fn tui_tetris_index_and_profile_are_separate_from_shared_spec() {
     )));
 
     assert!(profile.contains("ruleset_id"));
+    assert!(profile.contains(tetris_session::engine::replay::EFFECTIVE_RULESET_ID));
+    assert!(profile.contains(&format!("Protocol version: `{PROTOCOL_VERSION}`")));
     assert!(profile.contains(&format!(
         "reliable queue capacity: `{CLIENT_RELIABLE_QUEUE_CAPACITY}`"
     )));

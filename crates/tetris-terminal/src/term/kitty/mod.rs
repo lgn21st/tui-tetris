@@ -1,18 +1,6 @@
-//! Kitty graphics protocol backend for the game well.
-//!
-//! Ghostty 1.4 implements 100% of the published Kitty graphics protocol, so a
-//! Ghostty user can render the playfield as pixels instead of coloured cells.
-//! The same wire format works on kitty, WezTerm and Rio.
-//!
-//! Scope: one opaque image that exactly covers the 10x20 well interior. It is
-//! retransmitted only when the rendered pixels change, reusing a stable image
-//! id and placement id so the terminal replaces the old placement flicker-free.
-//! Inside tmux every escape is wrapped in a `DCS tmux;` passthrough envelope and
-//! `allow-passthrough` must be `on`.
-//!
-//! The cell framebuffer remains the source of truth and stays fully functional:
-//! the image is composited above cell backgrounds, so if the terminal refuses
-//! graphics the existing cell renderer is still visible underneath.
+//! Kitty graphics for the opaque board, transparent motion layer and HUD previews.
+//! Each image reuses its placement. The text pass draws the frame and labels.
+//! See `docs/kitty-graphics.md` for geometry, transport and verification.
 
 mod apc;
 mod canvas;
@@ -23,7 +11,8 @@ pub use apc::{BASE64_CHUNK, KittyEscapeWriter};
 pub use canvas::{PixelCanvas, PixelFormat};
 pub use capability::{KittySupport, detect};
 pub use well::{
-    PREVIEW_COLS, PreviewRenderer, WELL_BG, WellGeometry, WellRenderer, board_hash, motion_hash,
+    PREVIEW_COLS, PreviewRenderer, WellGeometry, WellRenderer, board_hash, motion_hash,
 };
 
 pub use crate::term::fb::Rgb;
+pub use crate::term::game_view::WELL_BG;

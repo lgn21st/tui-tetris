@@ -1,11 +1,7 @@
 # Kitty Graphics Backend
 
-Ghostty 1.4 implements 100% of the Kitty graphics protocol
-(<https://sw.kovidgoyal.net/kitty/graphics-protocol/>), so the playfield and the
-HUD previews are drawn as pixels. There is no cell-based board renderer any more,
-and the interactive modes refuse to start without a working backend: an empty
-well is worse than a clear error. Text (labels, score, banners) stays text,
-because the terminal font renders it better than a bitmap font would.
+Interactive play and observation require the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+The terminal draws text labels, scores and banners. The board and previews use pixels.
 
 ## Layers
 
@@ -16,19 +12,14 @@ hold preview   RGBA  z=1   HOLD piece, native size
 next preview   RGBA  z=1   five NEXT pieces, native size
 ```
 
-Splitting by change frequency is what makes per-frame animation affordable: the
-opaque board is re-sent only on a lock or a clear, the mostly transparent motion
-layer on every piece movement. The falling piece is drawn *between* rows: the
-renderer learns the gravity period from `timers.drop_ms`, so a whole period is
-spent crossing the band instead of jumping a row on the tick (about 16
-retransmissions a second, quantised to whole pixels). Each layer keeps a content hash and a stable image
-and placement id, so a retransmission replaces the previous placement instead of
-stacking one.
+Gravity advances the piece in whole rows. Each layer has a content hash
+and stable image and placement IDs. Only changed layers are retransmitted
+during normal play. A full redraw invalidates all layers.
 
 ## Geometry
 
 - **The frame hugs the pixel grid.** Twenty square minos of `side` pixels need
-  `ceil(800 / cell_px_h)` text rows - 19 for an 8x17 cell, not 20 - and the image
+  `ceil(20 * side / cell_px_h)` text rows - 19 for an 8x17 cell, not 20 - and the image
   is sent at the terminal's own device resolution (160x323 px into a 20x19 cell
   box, scale factor 1). Minos are exactly 16x16 with no resampling.
 - **Bands tile the box.** Each board cell fills its band edge to edge, so no
@@ -90,7 +81,8 @@ WezTerm and Rio; `TUI_TETRIS_GRAPHICS=kitty` forces it, `=off` disables it, and
 
 ```bash
 cargo run --release --example well_layers -- /tmp   # board.rgb + motion.rgba
-python3 scripts/kitty_smoke_test.py                  # wire + shape checks on a pty
+cargo build --bin tui-tetris
+python3 scripts/kitty_smoke_test.py --expect-square-minos
 python3 scripts/kitty_smoke_test.py --tmux           # passthrough envelopes
 python3 scripts/kitty_smoke_test.py --graphics off   # must refuse to start
 ```
@@ -108,9 +100,7 @@ Composite the dumped layers to inspect rendering by eye.
   nothing while pieces step a whole row at a time.
 - No animation frames (`a=f`): the line-clear fade is driven by the existing
   16 ms tick.
-- Pieces move one whole row per gravity tick, as in arcade Tetris; the motion
-  layer is therefore re-sent on a row change, not every frame.
 - Images do not scroll with text; the well lives on the alternate screen, so
   `U=1` Unicode placeholders (the tmux scroll-safe mechanism) are not needed.
 - The side panel needs 12 columns beside the frame; below that it is skipped with
-  a one-line stderr hint.
+  a one-line stderr hint. A compact layout for narrow terminals remains open.

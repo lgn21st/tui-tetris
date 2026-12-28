@@ -6,10 +6,9 @@ This profile documents tui-tetris behavior for the shared current protocol at
 ## Protocol and transport
 
 - Protocol version: `3.2.0`.
-- Welcome reports `ruleset_id` from the runtime ruleset version
-  (`guideline-ds-1.1.0`). The protocol version does not change when only the
-  ruleset changes, so clients pinned to ruleset semantics must compare
-  `ruleset_id`.
+- Welcome reports the combined rules and timing profile in `ruleset_id`
+  (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
+  of the protocol version when evaluating deterministic runs.
 - TCP profile: `protocol/adapter/profiles/tcp-json-lines.md`.
 - Default endpoint: `127.0.0.1:7777`.
 - Maximum inbound payload: 65,536 bytes, excluding newline.
@@ -27,17 +26,9 @@ This profile documents tui-tetris behavior for the shared current protocol at
 - Welcome reports `auto_promote_on_disconnect=true` and
   `promotion_order=lowest_client_id`.
 
-## Command application
-
-- The interactive and headless runners use the same `SessionRuntime` step.
-- The fixed-step order is remote commands, local actions, game tick, then
-  observation.
-- Ack is emitted only after authoritative command application.
-- Place commands execute directly against core state and roll back atomically on
-  every error; this implementation does not emit `snapshot_required`.
-
 ## Step identity and event limits
 
+- A failed `place` leaves game state unchanged. This implementation does not emit `snapshot_required`.
 - The live executor drains up to 32 inbound messages per step. Snapshot
   requests read the previous completed step. Commands execute in queue order,
   then local input and one tick. Successful acks use the final step hash.
@@ -66,8 +57,6 @@ This profile documents tui-tetris behavior for the shared current protocol at
 - Reliable overflow closes only the slow client; correlated responses are not
   silently dropped.
 - Adapter status is latest-only rather than an unbounded history.
-- no global reliable reply bridge: ack/error/snapshot replies use the originating
-  client's bounded mailbox; periodic observations use one latest-only slot.
 - A required hello snapshot request awaits bounded inbound capacity instead of
   being silently dropped when the command queue is full.
 

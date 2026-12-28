@@ -74,11 +74,6 @@ impl Board {
         matches!(self.get(x, y), Some(Some(_)))
     }
 
-    /// Check if position is out of bounds
-    pub fn is_out_of_bounds(&self, x: i8, y: i8) -> bool {
-        x < 0 || x >= BOARD_WIDTH as i8 || y < 0 || y >= BOARD_HEIGHT as i8
-    }
-
     /// Check if a row is completely filled
     pub fn is_row_full(&self, y: usize) -> bool {
         if y >= BOARD_HEIGHT as usize {
@@ -182,12 +177,6 @@ impl Board {
                 };
             }
         }
-    }
-
-    /// Get a mutable reference to the internal cells array (for testing)
-    #[cfg(test)]
-    pub fn cells_mut(&mut self) -> &mut [Cell] {
-        &mut self.cells
     }
 
     /// Clear the entire board

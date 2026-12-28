@@ -7,7 +7,7 @@ then quits and inspects the captured byte stream.
 
 Checks:
   * the alternate screen is entered and left,
-  * escape sequences are only emitted when graphics are forced on,
+  * graphics payloads are emitted when the backend is available,
   * every graphics payload is a well-formed, chunked APC,
   * `q=2` appears on every chunk so no `Gi=...;OK` leaks into the tty,
   * inside tmux every APC sits in a `DCS tmux;` passthrough envelope.
@@ -16,8 +16,7 @@ Usage: python3 scripts/kitty_smoke_test.py [--binary target/debug/tui-tetris]
                                            [--graphics auto|kitty|off] [--tmux]
                                            [--frames-ms 800]
 
-`--graphics auto` (the default) leaves `TUI_TETRIS_GRAPHICS` unset, which is the
-shipping behaviour: graphics are on unless the terminal is known to be dumb.
+`--graphics auto` exercises backend detection with an emulated Kitty-capable terminal.
 """
 
 from __future__ import annotations

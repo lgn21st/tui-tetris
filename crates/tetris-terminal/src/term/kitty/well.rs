@@ -24,15 +24,11 @@ use tetris_core::core::{GameSnapshot, get_shape};
 use tetris_core::types::{BOARD_HEIGHT, BOARD_WIDTH, PieceKind, Rotation};
 
 use crate::term::fb::Rgb;
-use crate::term::game_view::{piece_color, piece_from_cell};
+use crate::term::game_view::{WELL_BG, piece_color, piece_from_cell};
 use crate::term::kitty::apc::KittyEscapeWriter;
 use crate::term::kitty::canvas::{PixelCanvas, PixelFormat};
 use crate::term::kitty::capability::KittySupport;
 
-/// Background of the well interior (top of the gradient). Kept public because
-/// the cell renderer still paints the well backdrop with it before the first
-/// image arrives.
-pub const WELL_BG: Rgb = Rgb::new(28, 28, 28);
 const WELL_BG_BOTTOM: Rgb = Rgb::new(34, 34, 36);
 const WELL_INNER_EDGE: Rgb = Rgb::new(18, 18, 18);
 const WHITE: Rgb = Rgb::new(255, 255, 255);

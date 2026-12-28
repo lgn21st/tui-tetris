@@ -194,10 +194,6 @@ impl GameState {
         self.lines
     }
 
-    pub fn hold_piece(&self) -> Option<PieceKind> {
-        self.hold
-    }
-
     pub fn next_queue(&self) -> &[PieceKind; 5] {
         &self.next_queue
     }

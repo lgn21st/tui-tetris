@@ -263,9 +263,12 @@ fn product_contract_separates_goals_from_replaceable_policies() {
 }
 
 #[test]
-fn maintained_roadmap_does_not_claim_known_hot_path_allocations() {
-    let roadmap = fs::read_to_string("docs/roadmap.md").unwrap();
-    assert!(!roadmap.contains("remove remaining per-frame allocations"));
+fn graphics_documentation_matches_the_pixel_renderer() {
+    let graphics = fs::read_to_string("docs/kitty-graphics.md").unwrap();
+    assert!(!graphics.contains("remove remaining per-frame allocations"));
+    assert!(!graphics.contains("drawn *between* rows"));
+    assert!(graphics.contains("20 * side"));
+    assert!(graphics.contains("kitty_smoke_test.py --expect-square-minos"));
 }
 
 #[test]

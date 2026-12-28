@@ -55,7 +55,7 @@ impl Display {
     /// Cells the frame must reserve for the well.
     ///
     /// The frame hugs a square mino grid: 20 square minos of `side` pixels need
-    /// `ceil(800 / cell_px_h)` rows, which is 19 rows for an 8x17 cell instead
+    /// `ceil(20 * side / cell_px_h)` rows, which is 19 rows for an 8x17 cell instead
     /// of 20 - and 19 is what keeps the image at a scale factor of exactly 1.
     fn well_cells(&self) -> (u16, u16) {
         let side = self.board_mino();

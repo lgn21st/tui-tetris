@@ -160,16 +160,6 @@ impl KittyEscapeWriter {
         self.transmit(canvas, id, placement, z, None, cursor, out)
     }
 
-    /// Delete every placement of `id`.
-    pub fn delete_image(&mut self, id: u32, out: &mut Vec<u8>) {
-        let tmux = self.support.tmux_passthrough;
-        begin_apc(out, tmux);
-        out.extend_from_slice(b"a=d,d=i,i=");
-        push_decimal(out, id);
-        out.extend_from_slice(b",q=2");
-        end_apc(out, tmux);
-    }
-
     /// Delete every visible image and free the terminal's image storage.
     pub fn delete_all(&mut self, out: &mut Vec<u8>) {
         let tmux = self.support.tmux_passthrough;

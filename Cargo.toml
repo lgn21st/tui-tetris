@@ -29,17 +29,7 @@ name = "tui-tetris"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-authors = ["AI Assistant"]
 description = "High-performance TUI Tetris with AI control support"
-default-run = "tui-tetris"
-
-[[bin]]
-name = "tui-tetris"
-path = "src/main.rs"
-
-[[example]]
-name = "input-test"
-path = "examples/input_test.rs"
 
 [dependencies]
 tetris-core.workspace = true
@@ -68,7 +58,3 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
-
-[profile.dev]
-opt-level = 0
-debug = true

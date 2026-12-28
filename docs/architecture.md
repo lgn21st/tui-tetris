@@ -60,7 +60,7 @@ framing, and timeout setup.
 
 ## Authoritative Fixed Step
 
-Every interactive and headless 16 ms step calls the same path:
+Interactive and live headless modes share this 16 ms step:
 
 1. Drain up to 32 inbound messages, including requests for the last completed snapshot.
 2. Apply remote commands and record their outcomes.
@@ -119,8 +119,7 @@ shuts down the socket and joins its reader, including failed handshakes.
 
 Adapter `state_hash` uses canonical field-by-field FNV-1a encoding with explicit
 integer byte order and enum codes. It does not depend on Rust's `Hash`
-implementation or platform layout. Board bytes remain cached in the core
-snapshot and are recomputed only when the board revision changes.
+implementation or platform layout. The session caches board bytes and their hash by episode and board revision.
 
 The adapter hashes the projected snapshot and retained events. All successful
 commands in a batch share the final step identity. The logical step travels
@@ -149,7 +148,4 @@ The TTR2 encoding and verification algorithm are unchanged.
 - Criterion covers active tick, snapshot paths, observation serialization,
   command parsing, diff encoding, render pipelines, and injected writer dispatch.
 
-Run `cargo test --workspace` for correctness and allocation gates. Run
-`cargo clippy --workspace --all-targets --all-features -- -D warnings` before
-handoff. Run `cargo bench` followed by `python3 scripts/bench_gate.py` for
-absolute performance regression checks.
+See [development workflow](development-workflow.md) for verification commands.
