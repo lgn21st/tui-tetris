@@ -19,7 +19,7 @@ fn event(lines: u32) -> TransitionEvent {
 
 #[test]
 fn v3_observation_exposes_logical_step_and_all_events() {
-    assert_eq!(PROTOCOL_VERSION, "3.2.0");
+    assert_eq!(PROTOCOL_VERSION, "3.2.1");
     let mut game = GameState::new(3);
     game.start();
     let observation = build_observation(8, 21, &game.snapshot(), &[event(1), event(2)]);
@@ -40,4 +40,33 @@ fn applied_ack_correlates_command_with_authoritative_state() {
     assert_eq!(json["correlation_seq"], 7);
     assert_eq!(json["applied_step"], 42);
     assert_eq!(json["state_hash"], "0000000000000abc");
+}
+
+#[test]
+fn command_contract_vectors() {
+    for line in include_str!("../protocol/adapter/conformance/commands.jsonl").lines() {
+        let case: serde_json::Value = serde_json::from_str(line).unwrap();
+        let msg = case["message"].to_string();
+        assert_eq!(
+            tetris_adapter_protocol::protocol::parse_message(&msg).is_ok(),
+            case["valid"],
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn state_hash_requires_sixteen_lowercase_hex_digits() {
+    for hash in [
+        "",
+        "a",
+        "FFFFFFFFFFFFFFFF",
+        "0123456789abcdef0",
+        " 0123456789abcdef",
+    ] {
+        assert!(
+            serde_json::from_str::<StateHash>(&format!(r#""{hash}""#)).is_err(),
+            "{hash}"
+        );
+    }
 }

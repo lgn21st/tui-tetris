@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.2.0."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.2.1."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import socket
 import sys
 import time
 from collections.abc import Callable
 from typing import Any
 
-PROTOCOL_VERSION = "3.2.0"
+PROTOCOL_VERSION = "3.2.1"
 
 
 class AdapterClient:
     def __init__(self, host: str, port: int, timeout: float) -> None:
         self.sock = socket.create_connection((host, port), timeout=timeout)
         self.sock.settimeout(timeout)
-        self.reader = self.sock.makefile("r", encoding="utf-8", newline="\n")
+        self.reader = self.sock.makefile("rb")
         self.timeout = timeout
+        self.last_seq = -1
+        self.last_step = -1
 
     def close(self) -> None:
         self.reader.close()
@@ -30,12 +33,20 @@ class AdapterClient:
         self.sock.sendall(payload.encode("utf-8"))
 
     def read(self) -> dict[str, Any]:
-        line = self.reader.readline()
+        line = self.reader.readline(65538)
         if not line:
             raise RuntimeError("adapter closed the connection")
-        message = json.loads(line)
+        if not line.endswith(b"\n") or len(line) > 65537:
+            raise RuntimeError("incomplete or oversized frame")
+        message = json.loads(line.decode("utf-8"))
         if not isinstance(message, dict):
             raise RuntimeError("adapter message is not a JSON object")
+        if message.get("type") == "observation":
+            validate_observation(message)
+            if message["seq"] <= self.last_seq or message["logical_step"] < self.last_step:
+                raise RuntimeError("stale observation")
+            self.last_seq = message["seq"]
+            self.last_step = message["logical_step"]
         return message
 
     def wait_for(self, predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
@@ -65,6 +76,8 @@ class AdapterClient:
             }
         )
         welcome = self.wait_for(lambda message: message.get("type") == "welcome")
+        if welcome.get("seq") != 1 or welcome.get("protocol_version") != PROTOCOL_VERSION:
+            raise RuntimeError("wrong welcome sequence or protocol release")
         ruleset_id = welcome.get("ruleset_id")
         if not isinstance(ruleset_id, str) or not ruleset_id:
             raise RuntimeError(f"welcome is missing a non-empty ruleset_id: {welcome}")
@@ -96,19 +109,25 @@ def validate_observation(message: dict[str, Any]) -> None:
         "type", "seq", "ts", "playable", "paused", "game_over", "episode_id",
         "seed", "piece_id", "step_in_piece", "board", "board_id", "next",
         "next_queue", "can_hold", "logical_step", "events", "state_hash",
-        "score", "level", "lines", "timers",
+        "score", "level", "lines", "timers", "combo", "back_to_back",
     }
     missing = sorted(required.difference(message))
     if missing:
         raise RuntimeError(f"observation missing fields: {missing}")
+    if message["playable"] and not isinstance(message.get("active"), dict):
+        raise RuntimeError("playable observation lacks an active piece")
+    if not re.fullmatch("[0-9a-f]{16}", str(message["state_hash"])):
+        raise RuntimeError("invalid state hash")
     board = message["board"]
     if not isinstance(board, dict):
         raise RuntimeError("observation board is not an object")
     cells = board.get("cells")
     if board.get("width") != 10 or board.get("height") != 20:
         raise RuntimeError("observation board dimensions are not 10x20")
-    if not isinstance(cells, list) or len(cells) != 20 or any(len(row) != 10 for row in cells):
+    if not isinstance(cells, list) or len(cells) != 20 or any(not isinstance(row, list) or len(row) != 10 for row in cells):
         raise RuntimeError("observation cells are not a 20x10 matrix")
+    if any(type(cell) is not int or not 0 <= cell <= 7 for row in cells for cell in row):
+        raise RuntimeError("invalid board cell")
     queue = message["next_queue"]
     if not isinstance(queue, list) or len(queue) != 5 or message["next"] != queue[0]:
         raise RuntimeError("next/next_queue invariant failed")
@@ -136,69 +155,71 @@ def verify_claim(args: argparse.Namespace) -> None:
         if welcome.get("role") != "controller":
             raise RuntimeError(f"controller was not assigned: {welcome}")
         client.send({"type": "control", "seq": 2, "ts": now_ms(), "action": "claim"})
-        client.wait_for(lambda message: message.get("type") == "ack" and message.get("seq") == 2)
+        ack = client.wait_for(lambda message: message.get("type") == "ack" and message.get("seq") == 2)
+        if ack.get("correlation_seq") != 2 or {"state_hash", "applied_step"} & ack.keys():
+            raise RuntimeError("invalid control ack")
     finally:
         client.close()
 
 
-def restart_episode(client: AdapterClient, baseline: dict[str, Any], seed: int) -> dict[str, Any]:
-    client.send(command(2, ["restart"], seed))
-    ack_seen = False
-    restarted = None
+def apply_and_observe(client: AdapterClient, request: dict[str, Any],
+                      matches: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    """Accept either delivery order. Coalescing may skip the acknowledged step."""
+    client.send(request)
+    ack = observation = None
     deadline = time.monotonic() + client.timeout
-    while time.monotonic() < deadline and (not ack_seen or restarted is None):
+    while time.monotonic() < deadline:
         message = client.read()
         if message.get("type") == "error":
-            raise RuntimeError(f"restart failed: {message}")
-        if message.get("type") == "ack" and message.get("seq") == 2:
-            if message.get("correlation_seq") != 2:
-                raise RuntimeError(f"ack correlation failed: {message}")
-            if "applied_step" not in message or "state_hash" not in message:
-                raise RuntimeError(f"command ack lacks applied state: {message}")
-            ack_seen = True
-        if (
-            message.get("type") == "observation"
-            and message.get("episode_id") != baseline.get("episode_id")
-            and message.get("seed") == seed
-            and message.get("playable") is True
-        ):
-            restarted = message
-    if not ack_seen or restarted is None:
-        raise TimeoutError("restart did not produce both ack and fresh observation")
-    return restarted
+            raise RuntimeError(f"command failed: {message}")
+        if message.get("type") == "ack":
+            if (message.get("seq") != request["seq"] or message.get("status") != "ok"
+                    or message.get("correlation_seq") != request["seq"]
+                    or type(message.get("applied_step")) is not int
+                    or not re.fullmatch("[0-9a-f]{16}", str(message.get("state_hash")))):
+                raise RuntimeError(f"invalid command ack: {message}")
+            ack = message
+        if message.get("type") == "observation" and matches(message):
+            observation = message
+        if ack and observation and observation["logical_step"] >= ack["applied_step"]:
+            if (observation["logical_step"] == ack["applied_step"]
+                    and observation["state_hash"] != ack["state_hash"]):
+                raise RuntimeError("ack and observation disagree for the same step")
+            return observation
+    raise TimeoutError("expected an applied ack and a corresponding observation")
 
 
-def collect_signature(args: argparse.Namespace, seed: int, pieces: int) -> list[tuple[str, ...]]:
+def restart_episode(client: AdapterClient, baseline: dict[str, Any], seed: int) -> dict[str, Any]:
+    return apply_and_observe(
+        client, command(2, ["restart"], seed),
+        lambda obs: obs["episode_id"] != baseline["episode_id"] and obs["seed"] == seed and obs["playable"],
+    )
+
+
+def checkpoint(obs: dict[str, Any]) -> dict[str, Any]:
+    # Real-time runs can sample different ticks. Compare persistent gameplay
+    # effects at piece boundaries, leaving timer/event identity to fixed-step tests.
+    fields = ("board", "hold", "can_hold", "next_queue", "score", "level", "lines",
+              "combo", "back_to_back", "paused", "game_over")
+    return {key: obs.get(key) for key in fields}
+
+
+def collect_signature(args: argparse.Namespace, seed: int, pieces: int) -> list[dict[str, Any]]:
     client = AdapterClient(args.host, args.port, args.timeout)
     try:
         _, baseline = client.hello(role="controller", stream=True)
         assert baseline is not None
         current = restart_episode(client, baseline, seed)
-        signature = [tuple(current["next_queue"])]
-        seq = 2
-        for _ in range(pieces - 1):
-            seq += 1
-            previous_piece = current["piece_id"]
-            client.send(command(seq, ["hardDrop"]))
-            ack_seen = False
-            next_observation = None
-            deadline = time.monotonic() + client.timeout
-            while time.monotonic() < deadline and (not ack_seen or next_observation is None):
-                message = client.read()
-                if message.get("type") == "error":
-                    raise RuntimeError(f"hardDrop failed: {message}")
-                if message.get("type") == "ack" and message.get("seq") == seq:
-                    ack_seen = True
-                if (
-                    message.get("type") == "observation"
-                    and message.get("episode_id") == current["episode_id"]
-                    and message.get("piece_id") != previous_piece
-                ):
-                    next_observation = message
-            if not ack_seen or next_observation is None:
-                raise TimeoutError("hardDrop did not produce ack and next-piece observation")
-            current = next_observation
-            signature.append(tuple(current["next_queue"]))
+        signature = [checkpoint(current)]
+        for seq in range(3, pieces + 2):
+            if current["game_over"]:
+                break
+            episode, piece = current["episode_id"], current["piece_id"]
+            current = apply_and_observe(
+                client, command(seq, ["hardDrop"]),
+                lambda obs: obs["episode_id"] == episode and (obs["game_over"] or obs["piece_id"] != piece),
+            )
+            signature.append(checkpoint(current))
         return signature
     finally:
         client.close()
@@ -219,7 +240,8 @@ def verify_determinism(args: argparse.Namespace) -> None:
     time.sleep(0.05)
     second = collect_signature(args, args.seed, args.pieces)
     if first != second:
-        raise RuntimeError(f"restart.seed mismatch: first={first}, second={second}")
+        index = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
+        raise RuntimeError(f"seeded gameplay differs at checkpoint {index}")
 
 
 CHECKS = {

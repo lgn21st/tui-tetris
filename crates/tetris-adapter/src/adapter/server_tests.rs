@@ -1,5 +1,11 @@
+use super::broker::ClientHandle;
 use super::*;
+use crate::adapter::{
+    client_mailbox::client_outbound_channel, command_apply::map_command, runtime::ClientCommand,
+};
+use tetris_adapter_protocol::protocol::*;
 use tetris_core::core::GameState;
+use tetris_core::types::GameAction;
 
 #[test]
 fn protocol_compatibility_requires_semver_with_major_three() {
@@ -15,10 +21,10 @@ fn protocol_compatibility_requires_semver_with_major_three() {
 #[test]
 fn test_map_command_action_mode() {
     let json = r#"{"type":"command","seq":2,"ts":1,"mode":"action","actions":["moveLeft","rotateCw","hardDrop"]}"#;
-    let ParsedMessage::Command(cmd) = parse_message(json).unwrap() else {
+    let ParsedMessage::Command { command: cmd, .. } = parse_message(json).unwrap() else {
         panic!("expected command");
     };
-    let mapped = map_command(&cmd).unwrap();
+    let mapped = map_command(&cmd);
     match mapped {
         ClientCommand::Actions {
             actions,
@@ -85,20 +91,6 @@ async fn invalid_host_returns_error_instead_of_panicking() {
 }
 
 #[test]
-fn test_clear_stale_controller_id_clears() {
-    let mut controller = Some(42usize);
-    clear_stale_controller_id(&mut controller, |id| id == 7);
-    assert_eq!(controller, None);
-}
-
-#[test]
-fn test_clear_stale_controller_id_keeps() {
-    let mut controller = Some(42usize);
-    clear_stale_controller_id(&mut controller, |id| id == 42);
-    assert_eq!(controller, Some(42));
-}
-
-#[test]
 fn test_encode_json_into_buf_ack() {
     let ack = create_ack(10, 10);
     let mut buf = Vec::new();
@@ -112,29 +104,22 @@ fn test_encode_json_into_buf_ack() {
 
 #[test]
 fn broker_disconnect_promotes_lowest_eligible_client() {
-    let addr = "127.0.0.1:9999".parse().unwrap();
     let (tx1, rx1, obs1, shutdown1) = client_outbound_channel(1);
     let (tx2, rx2, obs2, shutdown2) = client_outbound_channel(1);
     let _receiver_guards = (rx1, obs1, shutdown1, rx2, obs2, shutdown2);
     let clients = vec![
         ClientHandle {
             id: 1,
-            addr,
             requested_role: RequestedRole::Auto,
-            command_mode: CommandMode::Action,
             stream_observations: false,
             handshaken: true,
-            last_seq: Some(1),
             outbound: tx1,
         },
         ClientHandle {
             id: 2,
-            addr,
             requested_role: RequestedRole::Auto,
-            command_mode: CommandMode::Action,
             stream_observations: false,
             handshaken: true,
-            last_seq: Some(1),
             outbound: tx2,
         },
     ];
@@ -143,37 +128,32 @@ fn broker_disconnect_promotes_lowest_eligible_client() {
         clients,
         controller_id: Some(1),
     };
+    drop(_receiver_guards.0);
+    broker.clear_stale_controller();
+    assert_eq!(broker.controller_id, Some(2));
     broker.remove_and_promote(1);
-
     assert_eq!(broker.controller_id, Some(2));
     assert_eq!(broker.clients.len(), 1);
 }
 
 #[test]
 fn broker_does_not_promote_unhandshaken_client() {
-    let addr = "127.0.0.1:9999".parse().unwrap();
     let (tx1, rx1, obs1, shutdown1) = client_outbound_channel(1);
     let (tx2, rx2, obs2, shutdown2) = client_outbound_channel(1);
     let _receiver_guards = (rx1, obs1, shutdown1, rx2, obs2, shutdown2);
     let clients = vec![
         ClientHandle {
             id: 1,
-            addr,
             requested_role: RequestedRole::Auto,
-            command_mode: CommandMode::Action,
             stream_observations: false,
             handshaken: true,
-            last_seq: Some(1),
             outbound: tx1,
         },
         ClientHandle {
             id: 2,
-            addr,
             requested_role: RequestedRole::Auto,
-            command_mode: CommandMode::Action,
             stream_observations: false,
             handshaken: false,
-            last_seq: None,
             outbound: tx2,
         },
     ];

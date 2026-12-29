@@ -49,6 +49,17 @@ fn with_alloc_counting<F: FnOnce()>(f: F) -> usize {
 
 #[test]
 fn adapter_observation_build_and_serialize_is_allocation_free() {
+    let count = with_alloc_counting(|| {
+        for command in [
+            r#"{"type":"command","seq":2,"ts":1,"mode":"action","actions":["moveLeft","hardDrop"]}"#,
+            r#"{"type":"command","seq":3,"ts":1,"mode":"place","place":{"rotation":"north","x":3,"useHold":true}}"#,
+        ] {
+            std::hint::black_box(
+                tetris_adapter_protocol::protocol::parse_message(command).unwrap(),
+            );
+        }
+    });
+    assert_eq!(count, 0, "command decoding allocated");
     let mut gs = GameState::new(1);
     gs.start();
 

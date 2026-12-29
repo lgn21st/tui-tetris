@@ -197,3 +197,17 @@ fn protocol_package_contains_upgrade_and_notification_guidance() {
     assert!(readme.contains("https://github.com/lgn21st/tui-tetris"));
     assert!(readme.contains("does not constitute full protocol conformance"));
 }
+
+#[test]
+fn schema_guards_context_dependent_fields() {
+    let doc: serde_json::Value =
+        serde_json::from_str(&read("protocol/adapter/schema.json")).unwrap();
+    let defs = &doc["definitions"];
+    assert_eq!(defs["ack"]["dependencies"]["state_hash"][0], "applied_step");
+    assert_eq!(defs["observation"]["then"]["required"][0], "active");
+    assert_eq!(
+        defs["command"]["oneOf"][0]["dependencies"]["restart"]["properties"]["actions"]["contains"]
+            ["const"],
+        "restart"
+    );
+}

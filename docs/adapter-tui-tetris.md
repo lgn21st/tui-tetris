@@ -5,21 +5,32 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Protocol and transport
 
-- Protocol version: `3.2.0`.
+- Protocol version: `3.2.1`.
 - Welcome reports the combined rules and timing profile in `ruleset_id`
   (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
   of the protocol version when evaluating deterministic runs.
 - TCP profile: `protocol/adapter/profiles/tcp-json-lines.md`.
 - Default endpoint: `127.0.0.1:7777`.
 - Maximum inbound payload: 65,536 bytes, excluding newline.
-- Invalid UTF-8 and oversized frames close the connection.
+- Invalid UTF-8 and oversized frames close the connection. EOF discards
+  the incomplete frame. Malformed JSON yields sequence 0.
+- Up to 128 concurrent connections are admitted per instance, including
+  handshakes and closing connections. Excess sockets close immediately.
+- Hello must complete within 5 seconds. After hello, an idle connection may
+  stay open. A partial frame has 5 seconds from the first buffered byte.
+  Each write or flush and admission of the initial snapshot request also
+  have a 5-second limit. Expiry closes the affected connection.
+- Reader and writer share one cleanup path. Reader exit allows the writer
+  up to 100 ms to drain. Writer exit wakes an idle reader.
 
 ## Controller policy
 
 - The first handshaken `auto` or `controller` client becomes controller when
   none exists.
 - A requested `observer` remains observer-locked for automatic promotion.
-- Explicit release leaves the controller unassigned until claim.
+- Release clears the assignment without promotion. A later claim or eligible
+  hello can take the vacant role. Commands already queued retain their order
+  after release, disconnect or promotion. Release ack is not a step barrier.
 - Controller disconnect promotes the eligible **handshaken** connected client
   with the lowest client id. Unhandshaken sockets stay observer-locked until
   hello and are not promotion candidates.
@@ -48,7 +59,10 @@ This profile documents tui-tetris behavior for the shared current protocol at
 - Piece, lock, pause, and game-over transitions request immediate snapshots.
 - No periodic observation is built when no streaming subscriber exists.
 - Full observations are shared for fanout and each client retains only the most
-  recent pending observation.
+  recent pending observation. The mailbox retains its highest accepted sequence
+  even after a read. Delayed older broadcasts cannot replace newer direct snapshots.
+  The observe client validates the observer welcome, compatible version, ruleset
+  identifier and capability union. It ignores duplicate or stale observation sequences.
 - Broadcast observations cross the sync/async boundary through one latest-only
   slot; they do not consume reliable bridge capacity.
 - Ack, error, and targeted initial snapshots are delivered through the

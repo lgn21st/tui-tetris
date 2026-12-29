@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.2.0
+# Tetris AI Adapter Protocol 3.2.1
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,7 +10,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.2.0` in welcome messages.
+- Implementations of this release report `3.2.1` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -23,8 +23,12 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 Every message contains:
 
 - `type`: message type string.
-- `seq`: unsigned sequence or correlation number.
-- `ts`: Unix timestamp in milliseconds.
+- `seq`: unsigned 64-bit sequence or correlation number.
+- `ts`: unsigned 64-bit Unix timestamp in milliseconds.
+
+Names and enum values are case-sensitive. An envelope is a JSON object
+with an unambiguous top-level message type and sequence for routing.
+Payload validation includes checking the required timestamp.
 
 The message types are hello, welcome, command, control, observation, ack, and
 error.
@@ -69,13 +73,16 @@ Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.2.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.2.1","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
 
 - After welcome, every command and control `seq` MUST be strictly greater than
   the previous client sequence on that connection.
+- A syntactically valid command or control envelope consumes its sequence
+  before payload validation, authorization and admission. A rejected request
+  must be retried with a new sequence. Nested keys never identify the request.
 - Duplicate or decreasing sequences return `invalid_command` and MUST NOT be
   enqueued or applied.
 - Ack and error `seq` echo the triggering client sequence when available.
@@ -85,7 +92,8 @@ Example:
 - An unparseable frame MAY produce `error.seq = 0`.
 - Observation sequences form an independent monotonically increasing stream.
 - Clients MUST NOT compare observation sequences with ack/error sequences.
-- Observation sequence gaps are valid.
+- Observation sequence gaps are valid. Targeted and broadcast observations
+  share a single sequence order per connection, even when delivery coalesces.
 - A command rejected with `backpressure` was not enqueued or applied. A retry
   uses a new, larger sequence.
 
@@ -100,7 +108,11 @@ Example:
 - Claim assigns an unowned controller role or returns `controller_active` when a
   different controller exists.
 - Only the controller may release; other clients receive `not_controller`.
-- Successful release returns ack and clears the assignment.
+- Successful release returns ack and clears the assignment. This confirms
+  a role change only. It does not certify completion of earlier game commands.
+- Authorization applies at admission. Clients cannot assume an admitted
+  command was cancelled by a later disconnect or controller change. After
+  reconnecting, use a fresh observation before deciding whether to act again.
 - Disconnect cleanup MUST remove stale controller assignments.
 - An implementation MAY promote an eligible client after controller disconnect,
   but its stable policy MUST be exposed in
@@ -109,6 +121,9 @@ Example:
   effective authorization through later ack/error responses.
 
 ## 6. Commands
+
+Exactly one command variant must match the schema. Do not send parameters
+from another mode, unknown top-level command fields or null placeholders.
 
 ### 6.1 Action mode
 

@@ -153,3 +153,58 @@ async fn latest_observation_fans_out_to_32_observers() {
     server.abort();
     drain.abort();
 }
+
+#[tokio::test]
+async fn idle_handshake_expires_but_established_peer_survives() {
+    let (_server, addr, _commands, _outbound) = spawn_server(support::server_config(), 8).await;
+    let (mut idle, _pending) = support::connect(addr).await;
+    let (mut lines, mut writer) = support::connect(addr).await;
+    let mut request = create_hello(1, "healthy", "3.2.0");
+    request.requested.stream_observations = false;
+    support::write_json_line(&mut writer, &request).await;
+    assert_eq!(read_json_line(&mut lines).await["type"], "welcome");
+    assert!(
+        tokio::time::timeout(Duration::from_secs(7), idle.next_line())
+            .await
+            .expect("handshake deadline")
+            .unwrap()
+            .is_none()
+    );
+    support::write_raw_line(
+        &mut writer,
+        r#"{"type":"control","action":"claim","seq":2,"ts":0}"#,
+    )
+    .await;
+    assert_eq!(read_json_line(&mut lines).await["type"], "ack");
+}
+
+#[tokio::test]
+async fn admission_limit_and_partial_frame_deadline() {
+    let (_server, addr, _commands, _outbound) = spawn_server(support::server_config(), 8).await;
+    let mut held = Vec::new();
+    for _ in 0..128 {
+        let (mut lines, mut writer) = support::connect(addr).await;
+        let mut hello = create_hello(1, "idle", "3.2.0");
+        hello.requested.stream_observations = false;
+        support::write_json_line(&mut writer, &hello).await;
+        assert_eq!(read_json_line(&mut lines).await["type"], "welcome");
+        held.push((lines, writer));
+    }
+    let (mut overflow, _writer) = support::connect(addr).await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), overflow.next_line())
+            .await
+            .expect("over-capacity connection stayed open")
+            .unwrap()
+            .is_none()
+    );
+    let (lines, writer) = &mut held[0];
+    writer.write_all(b"{").await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(7), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
+}

@@ -1,0 +1,26 @@
+# /// script
+# dependencies = ["jsonschema>=4.18,<5"]
+# ///
+"""Check shared command vectors, documented examples and optional wire captures."""
+import json
+import sys
+from pathlib import Path
+
+from jsonschema import Draft7Validator
+
+root = Path(__file__).resolve().parents[1]
+schema = json.loads((root / "schema.json").read_text())
+Draft7Validator.check_schema(schema)
+validator = Draft7Validator(schema)
+for line in (root / "conformance/commands.jsonl").read_text().splitlines():
+    case = json.loads(line)
+    if validator.is_valid(case["message"]) != case["valid"]:
+        raise ValueError(f"command contract mismatch: {line}")
+for line in (root / "SPEC.md").read_text().splitlines():
+    if line.startswith("{"):
+        validator.validate(json.loads(line))
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as capture:
+        for line in capture:
+            validator.validate(json.loads(line))
+print("OK: schema, contract vectors, examples and supplied captures")

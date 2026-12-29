@@ -126,7 +126,8 @@ fn apply_place_in_place(
         min_dx = min_dx.min(dx);
         max_dx = max_dx.max(dx);
     }
-    if target_x + min_dx < 0 || target_x + max_dx >= BOARD_WIDTH as i8 {
+    let x = i16::from(target_x);
+    if x + i16::from(min_dx) < 0 || x + i16::from(max_dx) >= i16::from(BOARD_WIDTH) {
         return Err(PlaceError::XOutOfBounds);
     }
 
@@ -352,4 +353,39 @@ mod tests {
         apply_place(&mut gs, active.x, Rotation::East, false).expect("O east is a no-op kick");
         assert!(gs.active().is_some());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn all_wire_coordinates_are_safe_and_failure_is_atomic() {
+    let mut kinds = std::collections::HashSet::new();
+    for seed in 0..1000 {
+        let mut game = GameState::new(seed);
+        game.start();
+        if !kinds.insert(game.active().unwrap().kind) {
+            continue;
+        }
+        let before = game.snapshot();
+        for rot in [
+            Rotation::North,
+            Rotation::East,
+            Rotation::South,
+            Rotation::West,
+        ] {
+            for x in i8::MIN..=i8::MAX {
+                let mut candidate = game.clone();
+                let result = apply_place(&mut candidate, x, rot, false);
+                if !(-3..=9).contains(&x) {
+                    assert_eq!(result, Err(PlaceError::XOutOfBounds));
+                }
+                if result.is_err() {
+                    assert_eq!(candidate.snapshot(), before);
+                }
+            }
+        }
+        if kinds.len() == 7 {
+            break;
+        }
+    }
+    assert_eq!(kinds.len(), 7);
 }

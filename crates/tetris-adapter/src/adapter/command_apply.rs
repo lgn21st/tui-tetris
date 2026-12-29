@@ -1,4 +1,8 @@
+use super::runtime::ClientCommand;
+use arrayvec::ArrayVec;
 use tetris_adapter_protocol::protocol::ErrorCode;
+use tetris_adapter_protocol::protocol::{ActionList, ActionName, CommandMessage};
+use tetris_core::types::GameAction;
 use tetris_session::engine::place::PlaceError;
 
 pub fn map_place_error_code(err: PlaceError) -> ErrorCode {
@@ -9,6 +13,42 @@ pub fn map_place_error_code(err: PlaceError) -> ErrorCode {
         | PlaceError::XBlocked
         | PlaceError::NotPlayable
         | PlaceError::NoActive => ErrorCode::InvalidPlace,
+    }
+}
+
+/// Map a protocol command into an engine command.
+pub(super) fn map_command(cmd: &CommandMessage) -> ClientCommand {
+    match cmd {
+        CommandMessage::Action {
+            actions: ActionList(list),
+            restart,
+            ..
+        } => {
+            let mut actions = ArrayVec::new();
+            for a in list.iter().copied() {
+                let ga = match a {
+                    ActionName::MoveLeft => GameAction::MoveLeft,
+                    ActionName::MoveRight => GameAction::MoveRight,
+                    ActionName::SoftDrop => GameAction::SoftDrop,
+                    ActionName::HardDrop => GameAction::HardDrop,
+                    ActionName::RotateCw => GameAction::RotateCw,
+                    ActionName::RotateCcw => GameAction::RotateCcw,
+                    ActionName::Hold => GameAction::Hold,
+                    ActionName::Pause => GameAction::Pause,
+                    ActionName::Restart => GameAction::Restart,
+                };
+                actions.push(ga);
+            }
+            ClientCommand::Actions {
+                actions,
+                restart_seed: restart.as_ref().map(|r| r.seed),
+            }
+        }
+        CommandMessage::Place { place, .. } => ClientCommand::Place {
+            x: place.x,
+            rotation: place.rotation.into(),
+            use_hold: place.use_hold,
+        },
     }
 }
 

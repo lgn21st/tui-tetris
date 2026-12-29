@@ -51,6 +51,10 @@ The controlled clock in `tests/support/mod.rs` requests snapshots explicitly
 with streaming disabled. See [local protocol checks](adapter-tui-tetris.md#local-verification)
 for testing a running server.
 
+For protocol changes, run `uv run protocol/adapter/conformance/check_schema.py`
+and the live verification in [the implementation profile](adapter-tui-tetris.md#local-verification).
+The Rust parser and Draft 7 validator consume the same command vectors.
+
 ## Hot-path checks
 
 Inspect the workload in `benches/game_logic.rs` and the allocation tests in

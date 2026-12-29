@@ -42,7 +42,14 @@ impl ClientOutboundSender {
             self.request_shutdown();
             return false;
         }
-        self.observation_tx.send_replace(Some(observation));
+        // Both publishers share the watch lock. The reader clones without
+        // clearing the slot, so the last sequence survives consumption.
+        self.observation_tx.send_if_modified(|slot| {
+            if let (Some(ClientOutbound::ObservationArc(old)),ClientOutbound::ObservationArc(new))=(&*slot,&observation)
+                && old.seq>=new.seq { return false; }
+            *slot=Some(observation);
+            true
+        });
         true
     }
 
@@ -115,5 +122,8 @@ mod tests {
             panic!("expected a coalesced observation");
         };
         assert_eq!(observation.seq, 11);
+        let stale = Arc::new(build_observation(10, 0, &GameSnapshot::default(), &[]));
+        outbound.publish_observation(ClientOutbound::ObservationArc(stale));
+        assert!(!observation_rx.has_changed().unwrap());
     }
 }

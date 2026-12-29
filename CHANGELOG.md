@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.2.1 tightens command and frame validation, correlation,
+  observation ordering and connection cleanup. See `protocol/adapter/CHANGELOG.md`
+  and `docs/adapter-tui-tetris.md` for compatibility and local resource limits.
+
 - Probe Kitty graphics on Unix at startup, including Rex. Removed terminal allowlists and the TUI_TETRIS_TMUX_CLIENT override.
 
 - Removed the standalone `input-test` key logger and unused Rust helpers `GameState::hold_piece`, `Board::is_out_of_bounds` and `KittyEscapeWriter::delete_image`. Read `GameSnapshot::hold` and use `Board::get` for bounds checks.

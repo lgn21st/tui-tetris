@@ -1,0 +1,15 @@
+{"valid":true,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":["restart"],"restart":{"seed":4294967295}}}
+{"valid":true,"message":{"type":"command","seq":2,"ts":0,"mode":"place","place":{"x":-1,"rotation":"east","useHold":false}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"place":{"x":3,"rotation":"east","useHold":false}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":["MOVELEFT"]}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"restart":{"seed":1}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"restart":null}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"place","actions":[],"place":{"x":1,"rotation":"east","useHold":true}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"place","place":[3,"east",false]}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":["restart"],"restart":[1]}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":["restart"],"restart":{"seed":4294967296}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"place","place":{"x":3,"rotation":"North","useHold":false}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"extra":1}}
+{"valid":true,"message":{"type":"command","seq":18446744073709551615,"ts":0,"mode":"action","actions":[]}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[{"hardDrop":null}]}}
+{"valid":false,"message":{"type":{"command":null},"seq":2,"ts":0,"mode":"action","actions":[]}}

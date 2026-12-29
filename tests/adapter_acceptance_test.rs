@@ -1613,3 +1613,120 @@ async fn acceptance_controller_disconnect_does_not_auto_promote_observer_role() 
     server_handle.abort();
     engine_handle.abort();
 }
+
+#[tokio::test]
+async fn rejected_payload_consumes_only_its_top_level_sequence() {
+    let (_server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
+    let (mut lines, mut writer) = support::connect(addr).await;
+    let mut hello = create_hello(1, "audit", "3.2.0");
+    hello.requested.stream_observations = false;
+    support::write_json_line(&mut writer, &hello).await;
+    assert_eq!(read_json_line(&mut lines).await["type"], "welcome");
+    for raw in [
+        r#"{"meta":{"seq":55},"type":"command","seq":2,"ts":0,"mode":"action","actions":["unknown"]}"#,
+        r#"{"type":"command","seq":2,"ts":0,"mode":"action","actions":[]}"#,
+    ] {
+        writer
+            .write_all(format!("{raw}\n").as_bytes())
+            .await
+            .unwrap();
+        let error = read_json_line(&mut lines).await;
+        assert_eq!(error["seq"], 2);
+        assert_eq!(error["code"], "invalid_command");
+    }
+    assert!(inbound.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn release_preserves_admitted_commands_and_routes_batch_replies() {
+    use tetris_adapter::adapter::observation_schedule::ObservationSchedule;
+    use tetris_session::engine::session::SessionRuntime;
+    let (server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
+    let (mut first, mut a) = support::connect(addr).await;
+    let (mut second, mut b) = support::connect(addr).await;
+    let mut hello = create_hello(1, "handover", "3.2.0");
+    hello.requested.stream_observations = false;
+    support::write_json_line(&mut a, &hello).await;
+    assert_eq!(read_json_line(&mut first).await["role"], "controller");
+    support::write_json_line(&mut b, &hello).await;
+    assert_eq!(read_json_line(&mut second).await["role"], "observer");
+    support::write_raw_line(&mut a,r#"{"type":"command","seq":2,"ts":0,"mode":"action","actions":["restart"],"restart":{"seed":123}}"#).await;
+    support::write_raw_line(
+        &mut a,
+        r#"{"type":"control","seq":3,"ts":0,"action":"release"}"#,
+    )
+    .await;
+    let release = read_json_line(&mut first).await;
+    assert_eq!(release["seq"], 3);
+    assert_eq!(release["type"], "ack");
+    assert!(release.get("applied_step").is_none());
+    support::write_raw_line(
+        &mut b,
+        r#"{"type":"control","seq":2,"ts":0,"action":"claim"}"#,
+    )
+    .await;
+    assert_eq!(read_json_line(&mut second).await["type"], "ack");
+    support::write_raw_line(
+        &mut b,
+        r#"{"type":"command","seq":3,"ts":0,"mode":"action","actions":["pause"]}"#,
+    )
+    .await;
+    let batch = tokio::time::timeout(Duration::from_secs(2), async {
+        [inbound.recv().await.unwrap(), inbound.recv().await.unwrap()]
+    })
+    .await
+    .unwrap();
+    let mut session = SessionRuntime::new(7);
+    let mut schedule = ObservationSchedule::new(session.snapshot(), 20);
+    tui_tetris::runtime::advance(&mut session, &mut schedule, batch.into_iter(), &[], false);
+    assert_eq!(session.snapshot().seed, 123);
+    assert!(session.snapshot().paused);
+    let reply_a = read_json_line(&mut first).await;
+    let reply_b = read_json_line(&mut second).await;
+    assert_eq!(reply_a["correlation_seq"], 2);
+    assert_eq!(reply_b["correlation_seq"], 3);
+    assert_eq!(reply_a["applied_step"], 1);
+    assert_eq!(reply_b["applied_step"], 1);
+    assert_eq!(reply_a["state_hash"], reply_b["state_hash"]);
+    server.abort();
+}
+
+#[test]
+fn seeded_fixed_steps_reproduce_snapshots_events_and_command_outcomes() {
+    use tetris_core::types::Rotation;
+    use tetris_session::engine::session::{GameCommand, SessionRuntime, StepInput};
+    let mut a = SessionRuntime::new(1);
+    let mut b = SessionRuntime::new(1);
+    let mut locks = 0;
+    let mut failures = 0;
+    for step in 0..512 {
+        let mut input = StepInput::default();
+        match step % 64 {
+            0 => input.remote.push(GameCommand::Actions {
+                actions: [GameAction::Restart].into_iter().collect(),
+                restart_seed: Some(321),
+            }),
+            1 => input.remote.push(GameCommand::action(GameAction::Hold)),
+            2 => input.remote.push(GameCommand::Place {
+                x: 127,
+                rotation: Rotation::East,
+                use_hold: false,
+            }),
+            4 | 7 => input.remote.push(GameCommand::action(GameAction::Pause)),
+            9 => input.remote.push(GameCommand::action(GameAction::RotateCw)),
+            12 | 24 | 36 => input.remote.push(GameCommand::action(GameAction::HardDrop)),
+            _ => {}
+        }
+        let transition = a.transition(&input);
+        assert_eq!(transition, b.transition(&input), "transition {step}");
+        assert_eq!(a.snapshot(), b.snapshot(), "snapshot {step}");
+        locks += transition.events.len();
+        failures += transition
+            .command_outcomes
+            .iter()
+            .filter(|r| r.is_err())
+            .count();
+    }
+    assert_eq!(failures, 8);
+    assert_eq!(locks, 24);
+}

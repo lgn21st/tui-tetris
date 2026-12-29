@@ -1,5 +1,17 @@
 # Adapter Protocol Changelog
 
+## 3.2.1
+
+- Enforce existing command variants, case-sensitive names, restart parameters,
+  paired applied-state fields and playable snapshots. Use unsigned 64-bit
+  sequence numbers and millisecond timestamps.
+- Consume a command or control sequence once its envelope is valid, even
+  when payload validation fails. An unparseable frame can report sequence 0.
+- Require LF before dispatch. Clarify authorization at admission, control
+  acknowledgement scope and ordering across observation delivery paths.
+- No new message types or error codes. Clients relying on permissive parsing
+  should check their messages against the schema and retry with a fresh sequence.
+
 ## 3.2.0
 
 - Welcome carries `ruleset_id`: the implementation-defined stable identifier of

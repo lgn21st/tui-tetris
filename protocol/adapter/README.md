@@ -9,6 +9,10 @@ recorded in `VERSION`; the current release notes are in `CHANGELOG.md`.
 - `schema.json`: machine-readable JSON Schema for protocol messages.
 - `profiles/tcp-json-lines.md`: TCP newline-delimited JSON transport profile.
 - `conformance/adapter_verify.py`: selected black-box happy-path checks.
+- `conformance/commands.jsonl`: shared positive and negative command vectors.
+- `conformance/check_schema.py`: Draft 7 schema, examples, vectors and optional
+  JSON-Lines capture validation. Run `uv run conformance/check_schema.py` with
+  optional capture paths. Supply only valid protocol messages.
 - `CHANGELOG.md`: protocol changes relevant to implementers.
 - `VERSION`: current protocol version.
 
@@ -35,7 +39,9 @@ python3 conformance/adapter_verify.py all --host 127.0.0.1 --port 7777
 ```
 
 The bundled client exercises selected portable happy paths: readiness, control
-claim, restart, and fixed-seed queue determinism. Passing it does not constitute full protocol conformance.
+claim, restart, applied-state acknowledgements and fixed-seed gameplay checkpoints.
+It compares persistent state at piece boundaries. Exact timers, events and
+hashes across runs require a controlled logical clock. Passing it does not constitute full protocol conformance.
 Implementers MUST also cover the normative matrix in `SPEC.md`, including
 sequencing, authorization, atomic placement, backpressure, slow-client
 isolation, and reconnect behavior. Each project must separately test its

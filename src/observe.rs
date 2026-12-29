@@ -117,6 +117,7 @@ pub fn connect_observer(config: &ObserveConfig) -> Result<Observer> {
             let mut input = BufReader::new(stream);
             let mut line = String::new();
             let mut welcomed = false;
+            let mut last_observation = None;
             let end = loop {
                 line.clear();
                 // One byte beyond the payload must be the newline terminator.
@@ -144,6 +145,13 @@ pub fn connect_observer(config: &ObserveConfig) -> Result<Observer> {
                         break Signal::Error("observe: duplicate welcome".into());
                     }
                     Some(ObserveEvent::Observation(obs)) => {
+                        if !welcomed {
+                            break Signal::Error("observe: snapshot before welcome".into());
+                        }
+                        if last_observation.is_some_and(|seq| obs.seq <= seq) {
+                            continue;
+                        }
+                        last_observation = Some(obs.seq);
                         if slot.lock().unwrap().replace(obs).is_some() {
                             continue;
                         }
@@ -394,9 +402,39 @@ fn parse_server_line(line: &str) -> Option<ObserveEvent> {
     };
     let msg_type = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
     match msg_type {
-        "welcome" => Some(ObserveEvent::Welcome),
+        "welcome" => {
+            use tetris_adapter_protocol::protocol::{
+                AssignedRole, WelcomeMessage, is_compatible_protocol_version,
+            };
+            if value.get("controller_id").is_some()
+                && let Ok(w) = serde_json::from_value::<WelcomeMessage>(value)
+                && w.seq == 1
+                && w.capabilities.has_consistent_features()
+                && w.role == AssignedRole::Observer
+                && w.controller_id != Some(w.client_id)
+                && !w.ruleset_id.is_empty()
+                && is_compatible_protocol_version(&w.protocol_version)
+            {
+                Some(ObserveEvent::Welcome)
+            } else {
+                Some(ObserveEvent::Error(
+                    "observe: invalid or incompatible welcome".into(),
+                ))
+            }
+        }
         "observation" => match serde_json::from_str::<ObservationMessage>(line) {
-            Ok(obs) => Some(ObserveEvent::Observation(obs)),
+            Ok(obs)
+                if obs.next == obs.next_queue[0]
+                    && (!obs.playable || obs.active.is_some())
+                    && obs.board.width == 10
+                    && obs.board.height == 20
+                    && obs.board.cells.iter().flatten().all(|&cell| cell <= 7) =>
+            {
+                Some(ObserveEvent::Observation(obs))
+            }
+            Ok(_) => Some(ObserveEvent::Error(
+                "observe: inconsistent observation".into(),
+            )),
             Err(e) => Some(ObserveEvent::Error(format!(
                 "observe: invalid observation: {}",
                 e
@@ -531,7 +569,7 @@ mod tests {
 
     #[test]
     fn parse_server_line_accepts_observation_rotation_strings() {
-        let line = r#"{"type":"observation","seq":1,"ts":1,"logical_step":1,"playable":true,"paused":false,"game_over":false,"episode_id":1,"seed":1,"piece_id":1,"step_in_piece":0,"board":{"width":10,"height":20,"cells":[[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0]]},"board_id":1,"active":{"kind":"t","rotation":"north","x":4,"y":0},"ghost_y":18,"next":"i","next_queue":["i","o","t","s","z"],"hold":null,"can_hold":true,"events":[],"state_hash":"0000000000000001","score":0,"level":0,"lines":0,"timers":{"drop_ms":1000,"lock_ms":500,"line_clear_ms":0}}"#;
+        let line = r#"{"type":"observation","seq":1,"ts":1,"logical_step":1,"playable":true,"paused":false,"game_over":false,"episode_id":1,"seed":1,"piece_id":1,"step_in_piece":0,"board":{"width":10,"height":20,"cells":[[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0]]},"board_id":1,"active":{"kind":"t","rotation":"north","x":4,"y":0},"ghost_y":18,"next":"i","next_queue":["i","o","t","s","z"],"hold":null,"can_hold":true,"events":[],"state_hash":"0000000000000001","score":0,"level":0,"lines":0,"combo":-1,"back_to_back":false,"timers":{"drop_ms":1000,"lock_ms":500,"line_clear_ms":0}}"#;
         let event = parse_server_line(line).expect("event");
         match event {
             ObserveEvent::Observation(obs) => {
@@ -656,7 +694,7 @@ mod lifecycle {
         let (listener, config) = pair();
         let rx = connect_observer(&config).unwrap();
         let mut peer = listener.accept().unwrap().0;
-        let mut frame = br#"{"type":"welcome"}"#.to_vec();
+        let mut frame = test_welcome().into_bytes();
         frame.resize(65536, b' ');
         frame.push(b'\n');
         peer.write_all(&frame).unwrap();
@@ -691,7 +729,12 @@ fn slow_observer_receives_only_latest_frame_before_close() {
     let mut peer = BufReader::new(listener.accept().unwrap().0);
     peer.read_line(&mut String::new()).unwrap();
     let session = tetris_session::engine::session::SessionRuntime::new(1);
-    for seq in 1..=32 {
+    writeln!(peer.get_mut(), "{}", test_welcome()).unwrap();
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(1)),
+        Ok(ObserveEvent::Welcome)
+    ));
+    for seq in (1..=32).chain([2]) {
         let obs = tetris_adapter::adapter::observation::build_observation(
             seq,
             seq,
@@ -704,4 +747,58 @@ fn slow_observer_receives_only_latest_frame_before_close() {
     rx.reader.take().unwrap().join().unwrap();
     assert!(matches!(rx.try_recv(),Ok(ObserveEvent::Observation(obs)) if obs.logical_step==32));
     assert!(matches!(rx.try_recv(), Ok(ObserveEvent::Closed)));
+}
+
+#[cfg(test)]
+fn test_welcome() -> String {
+    use tetris_adapter_protocol::protocol::{AssignedRole, create_welcome};
+    serde_json::to_string(&create_welcome(
+        1,
+        PROTOCOL_VERSION,
+        "rules",
+        1,
+        AssignedRole::Observer,
+        None,
+    ))
+    .unwrap()
+}
+
+#[cfg(test)]
+#[test]
+fn invalid_welcome_is_rejected() {
+    for raw in [
+        r#"{"type":"welcome"}"#.to_string(),
+        test_welcome().replace(PROTOCOL_VERSION, "4.0.0"),
+    ] {
+        assert!(matches!(
+            parse_server_line(&raw),
+            Some(ObserveEvent::Error(_))
+        ));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn observer_checks_capability_union_and_required_fields() {
+    for field in ["features_always", "features_optional", "features"] {
+        let mut w: serde_json::Value = serde_json::from_str(&test_welcome()).unwrap();
+        w["capabilities"][field] = serde_json::json!([]);
+        assert!(matches!(
+            parse_server_line(&w.to_string()),
+            Some(ObserveEvent::Error(_))
+        ));
+    }
+    let session = tetris_session::engine::session::SessionRuntime::new(1);
+    let mut obs = serde_json::to_value(tetris_adapter::adapter::observation::build_observation(
+        1,
+        1,
+        session.snapshot(),
+        &[],
+    ))
+    .unwrap();
+    obs.as_object_mut().unwrap().remove("combo");
+    assert!(matches!(
+        parse_server_line(&obs.to_string()),
+        Some(ObserveEvent::Error(_))
+    ));
 }

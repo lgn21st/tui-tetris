@@ -92,6 +92,10 @@ affect the board and score. A restart discards events of the previous episode.
 
 ## Adapter Concurrency and Backpressure
 
+- `server` binds and admits connections. `server/connection` owns handshake,
+  writer shutdown and the per-reader sequence. `server/broker` serializes
+  control changes. The protocol crate owns inbound decoding, version checks
+  and observation types. `command_apply` maps validated commands to session inputs.
 - `BrokerState` contains the client registry and the single authoritative
   `controller_id` under one lock. There is no per-client controller flag.
 - Disconnect removal and lowest-id eligible promotion are one broker write
@@ -106,6 +110,8 @@ affect the board and score. A restart discards events of the previous episode.
 - Broadcast observations use one latest-only watch slot and one typed
   `Arc<ObservationMessage>` representation.
 - Each client has a 32-message reliable queue and one replaceable observation.
+  Direct snapshots and broadcasts compare and replace under the same watch
+  lock. Consuming the value preserves the sequence watermark.
 - Adapter status is latest-only; wire logging has a bounded 1,024-record
   best-effort queue.
 - Socket and disk I/O are never awaited while broker state is locked.

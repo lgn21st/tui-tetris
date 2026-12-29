@@ -7,6 +7,14 @@ use tokio::time::{Duration, MissedTickBehavior};
 use crate::adapter::client_mailbox::ClientOutbound;
 use crate::adapter::wire_log::{WireRecord, try_log as log_wire_record};
 
+pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn bounded_write(future: impl Future<Output = std::io::Result<()>>) -> std::io::Result<()> {
+    tokio::time::timeout(IO_TIMEOUT, future)
+        .await
+        .map_err(|_| std::io::ErrorKind::TimedOut)?
+}
+
 pub const MAX_INBOUND_LINE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,14 +32,17 @@ where
     R: AsyncBufRead + Unpin,
 {
     line.clear();
+    // Idle established clients have no deadline. Bound the entire frame
+    // once its first byte arrives, including every subsequent fragment.
+    reader.fill_buf().await?;
+    let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
     loop {
-        let available = reader.fill_buf().await?;
+        let available = tokio::time::timeout_at(deadline, reader.fill_buf())
+            .await
+            .map_err(|_| std::io::ErrorKind::TimedOut)??;
         if available.is_empty() {
-            return Ok(if line.is_empty() {
-                BoundedLineRead::Eof
-            } else {
-                BoundedLineRead::Line
-            });
+            // EOF never terminates a JSON-Lines frame.
+            return Ok(BoundedLineRead::Eof);
         }
 
         let newline = available.iter().position(|byte| *byte == b'\n');
@@ -67,9 +78,9 @@ where
     F: FnOnce(T) -> WireRecord,
 {
     if !encode_json_into_buf(buf, &value) {
-        return Ok(());
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
-    writer.write_all(buf).await?;
+    bounded_write(writer.write_all(buf)).await?;
     log_wire_record(log_tx, wrap(value));
     Ok(())
 }
@@ -99,8 +110,8 @@ pub(super) async fn run_client_writer<W>(
                 }
             }
             _ = flush_tick.tick(), if dirty => {
-                if writer.flush().await.is_err() {
-                    break;
+                if bounded_write(writer.flush()).await.is_err() {
+                    return;
                 }
                 dirty = false;
                 continue;
@@ -157,24 +168,52 @@ pub(super) async fn run_client_writer<W>(
                 if !encode_json_into_buf(&mut buf, obs.as_ref()) {
                     continue;
                 }
-                if writer.write_all(&buf).await.is_err() {
+                if bounded_write(writer.write_all(&buf)).await.is_err() {
                     break;
                 }
                 log_wire_record(log_tx.as_ref(), WireRecord::ObservationArc(obs));
             }
         }
 
-        if writer.write_all(b"\n").await.is_err() {
+        if bounded_write(writer.write_all(b"\n")).await.is_err() {
             break;
         }
 
         dirty = true;
         if flush_after {
-            if writer.flush().await.is_err() {
-                break;
+            if bounded_write(writer.flush()).await.is_err() {
+                return;
             }
             dirty = false;
         }
     }
-    let _ = writer.flush().await;
+    if dirty {
+        let _ = bounded_write(writer.flush()).await;
+    }
+}
+
+#[tokio::test]
+async fn eof_never_commits_an_unterminated_frame() {
+    let mut input = &b"{}"[..];
+    assert_eq!(
+        read_bounded_line(&mut input, &mut Vec::new())
+            .await
+            .unwrap(),
+        BoundedLineRead::Eof
+    );
+}
+
+#[tokio::test]
+async fn stalled_write_has_a_deadline() {
+    use crate::adapter::client_mailbox::client_outbound_channel;
+    use tetris_adapter_protocol::protocol::create_ack;
+    let (socket, _stalled) = tokio::io::duplex(1);
+    let (sender, reliable, obs, _shutdown) = client_outbound_channel(1);
+    sender.try_send_reliable(ClientOutbound::Ack(create_ack(2, 2)));
+    tokio::time::timeout(
+        Duration::from_secs(7),
+        run_client_writer(BufWriter::new(socket), reliable, obs, None),
+    )
+    .await
+    .expect("writer deadline");
 }

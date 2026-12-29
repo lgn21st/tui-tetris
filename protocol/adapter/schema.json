@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Tetris AI Adapter Protocol 3.2.0",
+  "title": "Tetris AI Adapter Protocol 3.2.1",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -147,14 +147,14 @@
       "properties": {
         "locked": { "type": "boolean" },
         "lines_cleared": { "type": "integer", "minimum": 0, "maximum": 4 },
-        "line_clear_score": { "type": "integer", "minimum": 0 },
+        "line_clear_score": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "tspin": {
           "oneOf": [
             { "$ref": "#/definitions/tspin" },
             { "type": "null" }
           ]
         },
-        "combo": { "type": "integer" },
+        "combo": { "type": "integer", "minimum": -1, "maximum": 2147483647 },
         "back_to_back": { "type": "boolean" }
       },
       "required": [
@@ -168,9 +168,9 @@
     "timers": {
       "type": "object",
       "properties": {
-        "drop_ms": { "type": "integer", "minimum": 0 },
-        "lock_ms": { "type": "integer", "minimum": 0 },
-        "line_clear_ms": { "type": "integer", "minimum": 0 }
+        "drop_ms": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "lock_ms": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "line_clear_ms": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
       },
       "required": ["drop_ms", "lock_ms", "line_clear_ms"]
     },
@@ -179,7 +179,7 @@
       "properties": {
         "type": { "const": "hello" },
         "seq": { "const": 1 },
-        "ts": { "type": "integer" },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "client": {
           "type": "object",
           "properties": {
@@ -226,19 +226,19 @@
       "properties": {
         "type": { "const": "welcome" },
         "seq": { "const": 1 },
-        "ts": { "type": "integer" },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "protocol_version": {
           "type": "string",
           "pattern": "^3\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
         },
-        "client_id": { "type": "integer" },
+        "client_id": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "role": {
           "type": "string",
           "enum": ["controller", "observer"]
         },
         "controller_id": {
           "anyOf": [
-            { "type": "integer" },
+            { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
             { "type": "null" }
           ]
         },
@@ -265,8 +265,8 @@
           "type": "object",
           "properties": {
             "type": { "const": "command" },
-            "seq": { "type": "integer", "minimum": 0 },
-            "ts": { "type": "integer" },
+            "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+            "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
             "mode": { "const": "action" },
             "actions": {
               "type": "array",
@@ -287,14 +287,17 @@
             }
           },
           "required": ["type", "seq", "ts", "mode", "actions"],
+          "dependencies": {
+            "restart": { "properties": { "actions": { "contains": { "const": "restart" } } } }
+          },
           "additionalProperties": false
         },
         {
           "type": "object",
           "properties": {
             "type": { "const": "command" },
-            "seq": { "type": "integer", "minimum": 0 },
-            "ts": { "type": "integer" },
+            "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+            "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
             "mode": { "const": "place" },
             "place": { "$ref": "#/definitions/place" }
           },
@@ -307,8 +310,8 @@
       "type": "object",
       "properties": {
         "type": { "const": "control" },
-        "seq": { "type": "integer", "minimum": 0 },
-        "ts": { "type": "integer", "minimum": 0 },
+        "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "action": {
           "type": "string",
           "enum": ["claim", "release"]
@@ -317,27 +320,29 @@
       "required": ["type", "seq", "ts", "action"]
     },
     "observation": {
+      "if": { "properties": { "playable": { "const": true } } },
+      "then": { "required": ["active"], "properties": { "active": { "$ref": "#/definitions/active_piece" } } },
       "type": "object",
       "properties": {
         "type": { "const": "observation" },
-        "seq": { "type": "integer", "minimum": 0 },
-        "ts": { "type": "integer", "minimum": 0 },
+        "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "playable": { "type": "boolean" },
         "paused": { "type": "boolean" },
         "game_over": { "type": "boolean" },
-        "episode_id": { "type": "integer", "minimum": 0 },
-        "seed": { "type": "integer", "minimum": 0 },
-        "piece_id": { "type": "integer", "minimum": 0 },
-        "step_in_piece": { "type": "integer", "minimum": 0 },
+        "episode_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "piece_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "step_in_piece": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "board": { "$ref": "#/definitions/board" },
-        "board_id": { "type": "integer", "minimum": 0 },
+        "board_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "active": {
           "anyOf": [
             { "$ref": "#/definitions/active_piece" },
             { "type": "null" }
           ]
         },
-        "ghost_y": { "type": ["integer", "null"] },
+        "ghost_y": { "type": ["integer", "null"], "minimum": -128, "maximum": 127 },
         "next": { "$ref": "#/definitions/piece_kind" },
         "next_queue": {
           "type": "array",
@@ -352,7 +357,7 @@
           ]
         },
         "can_hold": { "type": "boolean" },
-        "logical_step": { "type": "integer", "minimum": 0 },
+        "logical_step": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "events": {
           "type": "array",
           "maxItems": 4,
@@ -362,10 +367,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{16}$"
         },
-        "score": { "type": "integer", "minimum": 0 },
-        "level": { "type": "integer", "minimum": 0 },
-        "lines": { "type": "integer", "minimum": 0 },
-        "combo": { "type": "integer" },
+        "score": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "level": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "lines": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "combo": { "type": "integer", "minimum": -1, "maximum": 2147483647 },
         "back_to_back": { "type": "boolean" },
         "timers": { "$ref": "#/definitions/timers" }
       },
@@ -397,14 +402,18 @@
       ]
     },
     "ack": {
+      "dependencies": {
+        "applied_step": ["state_hash"],
+        "state_hash": ["applied_step"]
+      },
       "type": "object",
       "properties": {
         "type": { "const": "ack" },
-        "seq": { "type": "integer", "minimum": 0 },
-        "ts": { "type": "integer" },
+        "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "status": { "type": "string", "enum": ["ok"] },
-        "correlation_seq": { "type": "integer", "minimum": 0 },
-        "applied_step": { "type": "integer", "minimum": 0 },
+        "correlation_seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "applied_step": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "state_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
       },
       "required": ["type", "seq", "ts", "status", "correlation_seq"]
@@ -413,8 +422,8 @@
       "type": "object",
       "properties": {
         "type": { "const": "error" },
-        "seq": { "type": "integer", "minimum": 0 },
-        "ts": { "type": "integer" },
+        "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "code": {
           "type": "string",
           "enum": [
@@ -430,7 +439,7 @@
           ]
         },
         "message": { "type": "string" },
-        "retry_after_ms": { "type": "integer", "minimum": 1 }
+        "retry_after_ms": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 }
       },
       "required": ["type", "seq", "ts", "code", "message"]
     }

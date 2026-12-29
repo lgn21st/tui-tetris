@@ -809,7 +809,7 @@ async fn adapter_observation_timers_roundtrip_over_tcp() {
 }
 
 #[tokio::test]
-async fn adapter_parse_error_echoes_seq_best_effort() {
+async fn unparseable_json_has_no_trustworthy_correlation() {
     let config = support::server_config_with_capacity(8);
 
     let (cmd_tx, _cmd_rx) = mpsc::channel::<InboundCommand>(8);
@@ -839,7 +839,7 @@ async fn adapter_parse_error_echoes_seq_best_effort() {
     let v: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(v["type"], "error");
     assert_eq!(v["code"], "invalid_command");
-    assert_eq!(v["seq"], 9);
+    assert_eq!(v["seq"], 0);
 
     server_handle.abort();
 }
