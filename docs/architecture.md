@@ -112,6 +112,9 @@ affect the board and score. A restart discards events of the previous episode.
 - Each client has a 32-message reliable queue and one replaceable observation.
   Direct snapshots and broadcasts compare and replace under the same watch
   lock. Consuming the value preserves the sequence watermark.
+- Normal live shutdown stops admission and signals all connections with the
+  final snapshot. Each writer drains its FIFO before flushing that snapshot
+  for streaming clients. The adapter joins connections under one deadline.
 - Adapter status is latest-only; wire logging has a bounded 1,024-record
   best-effort queue.
 - Socket and disk I/O are never awaited while broker state is locked.

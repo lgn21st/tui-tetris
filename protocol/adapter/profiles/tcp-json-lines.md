@@ -1,6 +1,6 @@
 # TCP JSON-Lines Profile 1
 
-This profile binds Tetris AI Adapter Protocol 3.2.1 to a localhost TCP stream.
+This profile binds Tetris AI Adapter Protocol 3.3.0 to a localhost TCP stream.
 The protocol specification remains authoritative for message and lifecycle
 semantics.
 
@@ -30,6 +30,14 @@ semantics.
   authoritative.
 - Queue capacities, synchronization primitives, writer timeouts, and logging
   mechanisms are implementation-profile decisions.
+
+## Orderly close
+
+Apply SPEC §9.1 before closing TCP. Drain complete LF-terminated frames and
+flush buffered bytes to the local socket under a common deadline. A successful
+flush does not acknowledge peer receipt. EOF is a transport event only.
+Discard an incomplete last frame and do not automatically resend commands
+whose results are unknown.
 
 ## Common process configuration
 

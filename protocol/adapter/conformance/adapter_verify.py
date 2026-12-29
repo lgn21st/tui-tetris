@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.2.1."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.3.0."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-PROTOCOL_VERSION = "3.2.1"
+PROTOCOL_VERSION = "3.3.0"
 
 
 class AdapterClient:

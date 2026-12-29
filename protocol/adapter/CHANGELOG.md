@@ -1,5 +1,15 @@
 # Adapter Protocol Changelog
 
+## 3.3.0
+
+- Require bounded local flush of pending replies and final streaming snapshots
+  on orderly shutdown. Treat missing replies as unknown outcomes across EOF.
+- Define targeted snapshot replacement, shared final-step hashes, deterministic
+  scheduling inputs and bounded event retention. Add temporal examples.
+- Reject playable snapshots with paused or game-over flags. No new fields,
+  message types or error codes. Existing v3 clients can connect. Check the
+  welcome version before relying on the stronger shutdown contract.
+
 ## 3.2.1
 
 - Enforce existing command variants, case-sensitive names, restart parameters,

@@ -1147,3 +1147,135 @@ fn same_step_snapshot_repeats_lock_events_and_ack_identity() {
         assert_eq!(ack["state_hash"], frame["state_hash"]);
     }
 }
+
+#[test]
+fn automatic_top_out_flushes_even_with_initial_request_pending() {
+    let adapter = Adapter::start(support::server_config_with_capacity(8)).unwrap();
+    let mut session = SessionRuntime::new(3);
+    let mut schedule = ObservationSchedule::new(session.snapshot(), 1);
+    let mut socket = std::net::TcpStream::connect(adapter.listen_addr()).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let hello = serde_json::to_string(&create_hello(1, "drain", "3.2.1")).unwrap();
+    writeln!(socket, "{hello}").unwrap();
+    let mut reader = std::io::BufReader::new(socket);
+    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.3.0");
+    // Advance gravity alone. Leave the hello request queued and suppress broadcasts.
+    for _ in 0..50_000 {
+        tui_tetris::runtime::advance(&mut session, &mut schedule, std::iter::empty(), &[], false);
+        if session.game().game_over() {
+            break;
+        }
+    }
+    assert!(session.game().game_over());
+    adapter.shutdown(&session, &mut schedule).unwrap();
+    let obs = read_std_json_line(&mut reader);
+    assert_eq!(obs["type"], "observation");
+    assert_eq!(obs["logical_step"], session.logical_step());
+    assert_eq!(obs["game_over"], true);
+    assert_eq!(reader.read_line(&mut String::new()).unwrap(), 0);
+}
+
+#[test]
+fn live_budget_exit_flushes_five_lock_result_before_eof() {
+    use std::process::{Child, Command, Stdio};
+    struct Guard(Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let addr = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut child = Guard(
+        Command::new(env!("CARGO_BIN_EXE_tui-tetris"))
+            .args(["headless", "--seed", "3", "--budget-pieces", "6"])
+            .env("TETRIS_AI_HOST", "127.0.0.1")
+            .env("TETRIS_AI_PORT", addr.port().to_string())
+            .env_remove("TETRIS_AI_LOG_PATH")
+            .env_remove("TETRIS_AI_DISABLED")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut socket = loop {
+        if let Ok(socket) = std::net::TcpStream::connect(addr) {
+            break socket;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let hello = serde_json::to_string(&create_hello(1, "budget", "3.3.0")).unwrap();
+    let command = serde_json::json!({
+        "type":"command","seq":2,"ts":1,"mode":"action","actions":vec!["hardDrop";5]
+    });
+    writeln!(socket, "{hello}\n{command}").unwrap();
+    let mut ack = None;
+    let mut last = None;
+    let mut reader = std::io::BufReader::new(socket);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        assert!(line.ends_with('\n'));
+        let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+        match frame["type"].as_str().unwrap() {
+            "welcome" => assert_eq!(frame["role"], "controller"),
+            "ack" => {
+                assert!(ack.replace(frame).is_none());
+                last = None;
+            }
+            "observation" => last = Some(frame),
+            _ => panic!("unexpected frame {frame}"),
+        }
+    }
+    let ack = ack.unwrap();
+    let obs = last.unwrap();
+    assert_eq!(ack["correlation_seq"], 2);
+    assert_eq!(ack["applied_step"], obs["logical_step"]);
+    assert_eq!(ack["state_hash"], obs["state_hash"]);
+    assert_eq!(obs["game_over"], false);
+    assert_eq!(obs["piece_id"], 6);
+    assert_eq!(obs["board_id"], 5);
+    assert_eq!(obs["events"].as_array().unwrap().len(), 4);
+    assert!(child.0.wait().unwrap().success());
+    let report = std::io::read_to_string(child.0.stdout.take().unwrap()).unwrap();
+    assert!(report.contains("budget_reached=1"));
+    assert!(report.contains("topped_out=0"));
+}
+
+#[test]
+fn shutdown_without_subscribers() {
+    let adapter = Adapter::start(support::server_config_with_capacity(1)).unwrap();
+    let session = SessionRuntime::new(1);
+    let mut schedule = ObservationSchedule::new(session.snapshot(), 1);
+    adapter.shutdown(&session, &mut schedule).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_report_pipe_returns_an_io_error_without_panicking() {
+    use std::process::{Command, Stdio};
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_tui-tetris"))
+        .args(["headless", "--budget-pieces", "1"])
+        .env("TETRIS_AI_PORT", "0")
+        .env("TETRIS_AI_HOST", "127.0.0.1")
+        .env_remove("TETRIS_AI_LOG_PATH")
+        .env_remove("TETRIS_AI_DISABLED")
+        .stdout(Stdio::from(writer))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+}

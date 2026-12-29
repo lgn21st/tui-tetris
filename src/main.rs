@@ -248,7 +248,14 @@ fn run_headless(config: HeadlessConfig) -> Result<()> {
             // external policy is scored at a fixed budget rather than by
             // unbounded survival.
             if config.budget.is_reached(session.game()) || session.game().game_over() {
-                println!("{}", run_report(config, &session));
+                use std::io::Write;
+                let shutdown = adapter
+                    .take()
+                    .map(|ad| ad.shutdown(&session, &mut observations))
+                    .transpose();
+                let report = writeln!(std::io::stdout(), "{}", run_report(config, &session));
+                shutdown?;
+                report?;
                 return Ok(());
             }
         }
@@ -372,6 +379,9 @@ fn run(term: &mut TerminalRenderer, graphics: &mut Graphics) -> Result<()> {
                     KeyEventKind::Press => {
                         let command = map_input_command(key);
                         if command == Some(InputCommand::Quit) {
+                            if let Some(ad) = adapter.take() {
+                                ad.shutdown(&session, &mut observations)?;
+                            }
                             return Ok(());
                         }
 

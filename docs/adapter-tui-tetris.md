@@ -5,7 +5,7 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Protocol and transport
 
-- Protocol version: `3.2.1`.
+- Protocol version: `3.3.0`.
 - Welcome reports the combined rules and timing profile in `ruleset_id`
   (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
   of the protocol version when evaluating deterministic runs.
@@ -73,6 +73,19 @@ This profile documents tui-tetris behavior for the shared current protocol at
 - Adapter status is latest-only rather than an unbounded history.
 - A required hello snapshot request awaits bounded inbound capacity instead of
   being silently dropped when the command queue is full.
+
+## Orderly shutdown
+
+Live headless top-out, budget exhaustion and interactive quit call
+`Adapter::shutdown`. One notification stops the listener and readers. Each
+writer drains its reliable FIFO, then flushes a fresh full snapshot of the
+last completed step for streaming clients, independent of cadence. This can
+repeat the last step with a higher sequence. There is no extra tick.
+All connections share one second for queue admission and local flush.
+A failure or timeout identifies the affected client on stderr and results in
+a nonzero exit. The headless report remains available on stdout. A normal
+budget exit can leave the game playable. Process kills and crashes cannot
+guarantee a drain.
 
 ## Runtime configuration
 

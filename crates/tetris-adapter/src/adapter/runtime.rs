@@ -73,7 +73,9 @@ pub enum OutboundMessage {
 
 /// Running adapter instance.
 pub struct Adapter {
-    _rt: Runtime,
+    rt: Runtime,
+    finish_tx: watch::Sender<Option<Arc<ObservationMessage>>>,
+    server: tokio::task::JoinHandle<anyhow::Result<()>>,
     cmd_rx: mpsc::Receiver<InboundCommand>,
     observation_tx: watch::Sender<Option<Arc<ObservationMessage>>>,
     status_rx: watch::Receiver<AdapterStatus>,
@@ -113,16 +115,15 @@ impl Adapter {
 
         let rt = Runtime::new()
             .map_err(|error| anyhow::anyhow!("failed to create adapter runtime: {error}"))?;
-        rt.spawn(async move {
-            let _ = run_server_with_startup(
-                config,
-                cmd_tx,
-                observation_rx,
-                startup_tx,
-                Some(status_tx),
-            )
-            .await;
-        });
+        let (finish_tx, finish_rx) = watch::channel(None);
+        let server = rt.spawn(run_server_with_startup(
+            config,
+            cmd_tx,
+            observation_rx,
+            startup_tx,
+            Some(status_tx),
+            finish_rx,
+        ));
 
         let listen_addr = match rt
             .block_on(async move { tokio::time::timeout(Duration::from_secs(2), startup_rx).await })
@@ -134,12 +135,34 @@ impl Adapter {
         };
 
         Ok(Self {
-            _rt: rt,
+            rt,
+            finish_tx,
+            server,
             cmd_rx,
             observation_tx,
             status_rx,
             listen_addr,
         })
+    }
+
+    /// Finish the last completed step without advancing the simulation.
+    pub fn shutdown(
+        mut self,
+        session: &tetris_session::engine::session::SessionRuntime,
+        schedule: &mut super::observation_schedule::ObservationSchedule,
+    ) -> anyhow::Result<()> {
+        let (seq, events) = schedule.immediate();
+        let obs = super::observation::build_observation(
+            seq,
+            session.logical_step(),
+            session.snapshot(),
+            &events,
+        );
+        self.finish_tx.send_replace(Some(Arc::new(obs)));
+        self.cmd_rx.close();
+        let result = self.rt.block_on(self.server);
+        self.rt.shutdown_background();
+        result?
     }
 
     pub fn try_recv(&mut self) -> Option<InboundCommand> {

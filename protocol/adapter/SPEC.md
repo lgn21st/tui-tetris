@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.2.1
+# Tetris AI Adapter Protocol 3.3.0
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,7 +10,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.2.1` in welcome messages.
+- Implementations of this release report `3.3.0` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -73,7 +73,7 @@ Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.2.1","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.3.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -88,7 +88,9 @@ Example:
 - Ack and error `seq` echo the triggering client sequence when available.
 - Every ack includes `correlation_seq`. A game-command ack also includes
   `applied_step` and the `state_hash` of the authoritative result. Control ack
-  messages omit those two game-state fields.
+  messages omit those two game-state fields. Correlation identifies the request,
+  not a distinct intermediate state. Match results to observations by step
+  and hash, never by arrival order. An exact-step observation may be skipped.
 - An unparseable frame MAY produce `error.seq = 0`.
 - Observation sequences form an independent monotonically increasing stream.
 - Clients MUST NOT compare observation sequences with ack/error sequences.
@@ -158,7 +160,9 @@ The authoritative game-side order is:
 3. emit observations.
 
 An adapter sends ack only after the authoritative game loop applies the command.
-Successful enqueue alone is insufficient.
+Successful enqueue alone is insufficient. All successful game commands in
+one logical step MUST report the same applied step and final state hash,
+including the effects of later commands, local input and the tick in that step.
 
 Successful game-command ack example:
 
@@ -193,7 +197,9 @@ Data invariants:
 - `active` is present when `playable` is true and MAY be absent otherwise.
 - `ghost_y` and `hold` are optional.
 - `events` contains zero to four events emitted by the represented logical
-  transition, in causal order. It is never null.
+  transition, in causal order. It is never null. Retention beyond four events
+  is implementation-defined. At capacity the list cannot establish the total
+  number of locks. Repeated snapshots of a step do not imply new events.
 - Clients SHOULD accept optional fields as either omitted or explicit null.
 - `board_id` changes only when locked board cells change.
 - `state_hash` is an opaque 16-character lowercase hexadecimal digest.
@@ -219,7 +225,9 @@ Example:
 - A supplied restart seed derives the implementation's complete gameplay RNG
   stream.
 - Equal implementation, ruleset, seed, initial state, and command sequence MUST
-  produce identical gameplay trajectories.
+  produce identical gameplay trajectories given identical application steps,
+  within-step ordering, intervening ticks and local inputs. Wire order alone
+  does not determine the simulation schedule.
 - Cross-implementation state hashes and piece sequences need not match.
 - Scores, replays, and state hashes are comparable only within one
   implementation and one `ruleset_id`.
@@ -230,12 +238,31 @@ Example:
 - Implementations SHOULD emit immediate snapshots for piece spawn/lock, pause
   changes, and game-over changes.
 - Observation delivery is latest-state oriented and MAY skip superseded full
-  snapshots.
-- Welcome, ack, error, and targeted responses MUST NOT be silently dropped.
+  snapshots. A pending initial or other targeted snapshot MAY be replaced
+  only by a full snapshot on the same connection with a strictly greater
+  observation sequence for the same episode or a subsequent episode after
+  restart. An older broadcast MUST NOT displace a newer targeted snapshot.
+- Welcome, ack, error, and targeted non-observation responses MUST NOT be
+  silently dropped.
 - Resource exhaustion MUST remain isolated from unrelated clients and the
   authoritative game loop.
 - A full inbound command queue returns `backpressure` without applying the
   command and SHOULD include positive `retry_after_ms`.
+
+### 9.1 Orderly shutdown
+
+When intentionally ending a live session, the adapter MUST stop admission,
+preserve the last completed state and drain already generated replies in
+connection order. Each healthy streaming connection MUST receive a local
+transport flush of the final full snapshot after pending replies. This
+snapshot may repeat a step with a higher sequence. Non-streaming connections
+drain replies only. Implementations MUST bound the whole drain, isolate slow
+peers, and report failed or timed-out connections locally. Queue acceptance
+alone is insufficient. Local flush cannot establish remote processing.
+
+A budget can expire with `game_over=false`. Disconnect alone proves neither
+top-out nor rejection. A command without a definitive reply has unknown
+outcome. Clients MUST NOT implicitly replay it on reconnect.
 
 ## 10. Errors
 
@@ -262,7 +289,18 @@ Conformance requires evidence for:
 - complete schema-valid observations;
 - deterministic seeded restart;
 - bounded backpressure and slow-client isolation;
-- reconnect and closed-loop stability.
+- reconnect and closed-loop stability;
+- orderly shutdown with pending replies and a slow peer.
+
+Validate individual frames against the schema and test temporal behavior
+separately. Example traces for conformance tests:
+
+1. After welcome, hold initial snapshot seq 10 for episode A. Publish a full
+   broadcast seq 11 for A before the writer runs. Delivering only 11 is valid.
+   A late 10 must never follow 11. A restart into B can supersede A with 12.
+2. On an empty board with five successful hard drops in a single step,
+   verify five locks from the simulation even though at most four events are
+   visible. The ack and any snapshot of that step share its final hash.
 
 The bundled black-box client covers the portable happy paths. Implementations
 must add local tests for error paths, resource bounds, and process cleanup.

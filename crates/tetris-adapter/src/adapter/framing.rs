@@ -90,7 +90,8 @@ pub(super) async fn run_client_writer<W>(
     mut reliable_rx: mpsc::Receiver<ClientOutbound>,
     mut observation_rx: watch::Receiver<Option<ClientOutbound>>,
     log_tx: Option<mpsc::Sender<WireRecord>>,
-) where
+) -> bool
+where
     W: AsyncWrite + Unpin,
 {
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
@@ -111,7 +112,7 @@ pub(super) async fn run_client_writer<W>(
             }
             _ = flush_tick.tick(), if dirty => {
                 if bounded_write(writer.flush()).await.is_err() {
-                    return;
+                    return false;
                 }
                 dirty = false;
                 continue;
@@ -122,6 +123,7 @@ pub(super) async fn run_client_writer<W>(
             break;
         };
 
+        let finishing = matches!(msg, ClientOutbound::Finish(_));
         let flush_after = matches!(
             msg,
             ClientOutbound::Ack(_) | ClientOutbound::Error(_) | ClientOutbound::Welcome(_)
@@ -164,9 +166,10 @@ pub(super) async fn run_client_writer<W>(
                     break;
                 }
             }
-            ClientOutbound::ObservationArc(obs) => {
+            ClientOutbound::Finish(None) => return bounded_write(writer.flush()).await.is_ok(),
+            ClientOutbound::Finish(Some(obs)) | ClientOutbound::ObservationArc(obs) => {
                 if !encode_json_into_buf(&mut buf, obs.as_ref()) {
-                    continue;
+                    return false;
                 }
                 if bounded_write(writer.write_all(&buf)).await.is_err() {
                     break;
@@ -179,10 +182,13 @@ pub(super) async fn run_client_writer<W>(
             break;
         }
 
+        if finishing {
+            return bounded_write(writer.flush()).await.is_ok();
+        }
         dirty = true;
         if flush_after {
             if bounded_write(writer.flush()).await.is_err() {
-                return;
+                return false;
             }
             dirty = false;
         }
@@ -190,6 +196,7 @@ pub(super) async fn run_client_writer<W>(
     if dirty {
         let _ = bounded_write(writer.flush()).await;
     }
+    false
 }
 
 #[tokio::test]
@@ -216,4 +223,39 @@ async fn stalled_write_has_a_deadline() {
     )
     .await
     .expect("writer deadline");
+}
+
+#[tokio::test]
+async fn finish_waits_for_local_flush_and_detects_broken_peer() {
+    use crate::adapter::client_mailbox::client_outbound_channel;
+    use tokio::io::AsyncReadExt;
+    for disconnect in [true, false] {
+        let (socket, mut peer) = tokio::io::duplex(1);
+        let (tx, reliable, obs, _shutdown) = client_outbound_channel(1);
+        let snapshot = std::sync::Arc::new(crate::adapter::observation::build_observation(
+            9,
+            42,
+            &Default::default(),
+            &[],
+        ));
+        let task = tokio::spawn(run_client_writer(
+            BufWriter::new(socket),
+            reliable,
+            obs,
+            None,
+        ));
+        assert!(tx.finish(Some(snapshot)).await);
+        let mut data = vec![peer.read_u8().await.unwrap()];
+        assert!(!task.is_finished());
+        if !disconnect {
+            peer.read_to_end(&mut data).await.unwrap();
+            assert!(data.ends_with(b"\n"));
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&data).unwrap()["logical_step"],
+                42
+            );
+        }
+        drop(peer);
+        assert_eq!(task.await.unwrap(), !disconnect);
+    }
 }

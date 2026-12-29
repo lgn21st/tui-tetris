@@ -228,3 +228,57 @@ fn test_state_hash_changes_when_board_id_changes() {
 
     assert_ne!(obs1.state_hash, obs2.state_hash);
 }
+
+#[tokio::test]
+async fn stalled_observers_share_one_deadline_with_a_healthy_writer() {
+    use crate::adapter::framing::run_client_writer;
+    use tokio::io::{AsyncReadExt, BufWriter, duplex};
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut ids = std::collections::HashMap::new();
+    let mut peers = Vec::new();
+    for id in 1..=3 {
+        let (socket, peer) = duplex(8);
+        peers.push(peer);
+        let (tx, reliable, obs, _stop) = client_outbound_channel(1);
+        assert!(tx.try_send_reliable(ClientOutbound::Ack(create_ack(2, 2))));
+        let writer = tokio::spawn(run_client_writer(
+            BufWriter::new(socket),
+            reliable,
+            obs,
+            None,
+        ));
+        let handle = tasks.spawn(async move {
+            let snapshot = build_observation(3, 7, &Default::default(), &[]);
+            tx.finish(Some(Arc::new(snapshot))).await && writer.await.unwrap()
+        });
+        ids.insert(handle.id(), id);
+    }
+    let mut controller = peers.pop().unwrap();
+    // One failed flush was already reaped by the accept loop.
+    let mut early = tokio::task::JoinSet::new();
+    ids.insert(early.spawn(async { false }).id(), 4);
+    let mut failures = Vec::new();
+    super::record_completion(
+        early.join_next_with_id().await.unwrap(),
+        &mut ids,
+        &mut failures,
+    );
+    let drain = tokio::spawn(super::drain_clients(tasks, ids, failures));
+    let mut bytes = Vec::new();
+    controller.read_to_end(&mut bytes).await.unwrap();
+    assert!(!drain.is_finished());
+    assert!(bytes.ends_with(b"\n"));
+    let frames: Vec<serde_json::Value> = String::from_utf8(bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["type"], "ack");
+    assert_eq!(frames[1]["logical_step"], 7);
+    let error = drain.await.unwrap().unwrap_err().to_string();
+    assert!(error.contains("client 1: flush deadline exceeded"));
+    assert!(error.contains("client 2: flush deadline exceeded"));
+    assert!(!error.contains("client 3"));
+    assert!(error.contains("client 4: writer failed"));
+}

@@ -425,7 +425,8 @@ fn parse_server_line(line: &str) -> Option<ObserveEvent> {
         "observation" => match serde_json::from_str::<ObservationMessage>(line) {
             Ok(obs)
                 if obs.next == obs.next_queue[0]
-                    && (!obs.playable || obs.active.is_some())
+                    && (!obs.playable
+                        || (obs.active.is_some() && !obs.paused && !obs.game_over))
                     && obs.board.width == 10
                     && obs.board.height == 20
                     && obs.board.cells.iter().flatten().all(|&cell| cell <= 7) =>
@@ -570,6 +571,19 @@ mod tests {
     #[test]
     fn parse_server_line_accepts_observation_rotation_strings() {
         let line = r#"{"type":"observation","seq":1,"ts":1,"logical_step":1,"playable":true,"paused":false,"game_over":false,"episode_id":1,"seed":1,"piece_id":1,"step_in_piece":0,"board":{"width":10,"height":20,"cells":[[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0]]},"board_id":1,"active":{"kind":"t","rotation":"north","x":4,"y":0},"ghost_y":18,"next":"i","next_queue":["i","o","t","s","z"],"hold":null,"can_hold":true,"events":[],"state_hash":"0000000000000001","score":0,"level":0,"lines":0,"combo":-1,"back_to_back":false,"timers":{"drop_ms":1000,"lock_ms":500,"line_clear_ms":0}}"#;
+        for flag in ["paused", "game_over"] {
+            let mut frame: serde_json::Value = serde_json::from_str(line).unwrap();
+            frame[flag] = true.into();
+            assert!(matches!(
+                parse_server_line(&frame.to_string()),
+                Some(ObserveEvent::Error(_))
+            ));
+            frame["playable"] = false.into();
+            assert!(matches!(
+                parse_server_line(&frame.to_string()),
+                Some(ObserveEvent::Observation(_))
+            ));
+        }
         let event = parse_server_line(line).expect("event");
         match event {
             ObserveEvent::Observation(obs) => {

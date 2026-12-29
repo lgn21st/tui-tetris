@@ -154,12 +154,14 @@ pub async fn run_server<R>(
 where
     R: Into<OutboundReceiver>,
 {
+    let (_keep_open, finish_rx) = watch::channel(None);
     run_server_inner(
         config,
         command_tx,
         out_rx.into(),
         StartupNotifier::Address(ready_tx),
         status_tx,
+        finish_rx,
     )
     .await
 }
@@ -170,6 +172,7 @@ pub(crate) async fn run_server_with_startup(
     observation_rx: watch::Receiver<Option<Arc<ObservationMessage>>>,
     startup_tx: oneshot::Sender<Result<SocketAddr, String>>,
     status_tx: Option<watch::Sender<AdapterStatus>>,
+    finish_rx: watch::Receiver<Option<Arc<ObservationMessage>>>,
 ) -> anyhow::Result<()> {
     run_server_inner(
         config,
@@ -177,6 +180,7 @@ pub(crate) async fn run_server_with_startup(
         OutboundReceiver::latest(observation_rx),
         StartupNotifier::Result(startup_tx),
         status_tx,
+        finish_rx,
     )
     .await
 }
@@ -187,7 +191,9 @@ async fn run_server_inner(
     mut out_rx: OutboundReceiver,
     startup: StartupNotifier,
     status_tx: Option<watch::Sender<AdapterStatus>>,
+    finish_rx: watch::Receiver<Option<Arc<ObservationMessage>>>,
 ) -> anyhow::Result<()> {
+    let mut finish_rx = finish_rx;
     if ServerState::is_disabled() {
         let error = anyhow::anyhow!("AI adapter is disabled");
         startup.failure(&error);
@@ -257,25 +263,79 @@ async fn run_server_inner(
         });
     }
 
-    // Limit outstanding readers, writers, mailboxes and snapshot waiters together.
-    let connections = Arc::new(tokio::sync::Semaphore::new(128));
-    // Accept incoming connections
+    let mut clients = tokio::task::JoinSet::new();
+    let mut failures = Vec::new();
+    let mut ids = std::collections::HashMap::new();
     loop {
-        let (socket, _) = listener.accept().await?;
-        let Ok(permit) = connections.clone().try_acquire_owned() else {
-            continue;
+        let (socket, _) = tokio::select! {
+            biased;
+            _ = finish_rx.changed() => break,
+            Some(result) = clients.join_next_with_id(), if !clients.is_empty() => {
+                // A writer can finish between polling the signal and polling the join.
+                record_completion(result, &mut ids, &mut failures);
+                if finish_rx.borrow().is_some() {
+                    break;
+                }
+                // A task panic during normal service must stay local to that connection.
+                failures.clear();
+                continue;
+            }
+            accepted = listener.accept() => accepted?,
         };
+        if clients.len() >= 128 {
+            continue;
+        }
         client_id_counter += 1;
-        let client_id = client_id_counter;
-
-        let state = state.clone();
-        let command_tx = command_tx.clone();
-        let wire_log_tx = wire_log_tx.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            handle_client(socket, client_id, state, command_tx, wire_log_tx).await;
-        });
+        let handle = clients.spawn(handle_client(
+            socket,
+            client_id_counter,
+            state.clone(),
+            command_tx.clone(),
+            wire_log_tx.clone(),
+            finish_rx.clone(),
+        ));
+        ids.insert(handle.id(), client_id_counter);
     }
+    drop(listener);
+    drain_clients(clients, ids, failures).await
+}
+
+fn record_completion(
+    result: Result<(tokio::task::Id, bool), tokio::task::JoinError>,
+    ids: &mut std::collections::HashMap<tokio::task::Id, usize>,
+    failures: &mut Vec<String>,
+) {
+    let (id, ok) = match result {
+        Ok(pair) => pair,
+        Err(err) => (err.id(), false),
+    };
+    let client = ids.remove(&id).expect("registered connection");
+    if !ok {
+        failures.push(format!("client {client}: writer failed"));
+    }
+}
+
+// Every reader stops independently and appends a barrier to its own FIFO.
+// One deadline covers both queue admission and all socket flushes.
+async fn drain_clients(
+    mut clients: tokio::task::JoinSet<bool>,
+    mut ids: std::collections::HashMap<tokio::task::Id, usize>,
+    mut failures: Vec<String>,
+) -> anyhow::Result<()> {
+    use tokio::time::{Duration, Instant, timeout_at};
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while let Ok(Some(result)) = timeout_at(deadline, clients.join_next_with_id()).await {
+        record_completion(result, &mut ids, &mut failures);
+    }
+    for client in ids.values() {
+        failures.push(format!("client {client}: flush deadline exceeded"));
+    }
+    anyhow::ensure!(
+        failures.is_empty(),
+        "Adapter shutdown: {}",
+        failures.join(", ")
+    );
+    Ok(())
 }
 
 #[cfg(test)]

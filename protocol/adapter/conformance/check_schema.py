@@ -18,7 +18,14 @@ for line in (root / "conformance/commands.jsonl").read_text().splitlines():
         raise ValueError(f"command contract mismatch: {line}")
 for line in (root / "SPEC.md").read_text().splitlines():
     if line.startswith("{"):
-        validator.validate(json.loads(line))
+        message = json.loads(line)
+        validator.validate(message)
+        if message["type"] == "observation" and message["playable"]:
+            for flag in ("paused", "game_over"):
+                invalid = {**message, flag: True}
+                if validator.is_valid(invalid):
+                    raise ValueError(f"playable snapshot accepted with {flag}")
+                validator.validate({**invalid, "playable": False})
 for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as capture:
         for line in capture:

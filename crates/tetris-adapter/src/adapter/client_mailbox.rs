@@ -12,6 +12,7 @@ pub const CLIENT_RELIABLE_QUEUE_CAPACITY: usize = 32;
 
 #[derive(Debug, Clone)]
 pub(super) enum ClientOutbound {
+    Finish(Option<Arc<ObservationMessage>>),
     Ack(AckMessage),
     Error(ErrorMessage),
     Welcome(WelcomeMessage),
@@ -26,6 +27,14 @@ pub(super) struct ClientOutboundSender {
 }
 
 impl ClientOutboundSender {
+    // Queue behind all admitted replies, even if the FIFO is currently full.
+    pub(super) async fn finish(&self, snapshot: Option<Arc<ObservationMessage>>) -> bool {
+        self.reliable_tx
+            .send(ClientOutbound::Finish(snapshot))
+            .await
+            .is_ok()
+    }
+
     pub(super) fn try_send_reliable(&self, message: ClientOutbound) -> bool {
         match self.reliable_tx.try_send(message) {
             Ok(()) => true,
@@ -108,12 +117,13 @@ mod tests {
     }
 
     #[test]
-    fn observation_slot_keeps_only_the_latest_snapshot() {
+    fn newer_broadcast_supersedes_targeted_initial_snapshot() {
         let (outbound, _reliable_rx, mut observation_rx, _shutdown_rx) = client_outbound_channel(1);
         let first = Arc::new(build_observation(10, 0, &GameSnapshot::default(), &[]));
         let latest = Arc::new(build_observation(11, 0, &GameSnapshot::default(), &[]));
 
-        assert!(outbound.publish_observation(ClientOutbound::ObservationArc(first)));
+        let responder = crate::adapter::runtime::ClientResponder::new(outbound.clone());
+        assert!(responder.send_observation(first));
         assert!(outbound.publish_observation(ClientOutbound::ObservationArc(latest)));
 
         let ClientOutbound::ObservationArc(observation) =

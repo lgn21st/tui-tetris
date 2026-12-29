@@ -40,7 +40,8 @@ pub(super) async fn handle_client(
     state: Arc<ServerState>,
     command_tx: mpsc::Sender<InboundCommand>,
     wire_log_tx: Option<mpsc::Sender<WireRecord>>,
-) {
+    mut finish: tokio::sync::watch::Receiver<Option<Arc<ObservationMessage>>>,
+) -> bool {
     let (reader, writer) = tokio::io::split(socket);
     let writer = BufWriter::with_capacity(16 * 1024, writer);
     let mut reader = BufReader::new(reader);
@@ -66,7 +67,7 @@ pub(super) async fn handle_client(
 
     let wire_log_tx_out = wire_log_tx.clone();
     let mut write_task = tokio::spawn(async move {
-        run_client_writer(writer, reliable_rx, observation_rx, wire_log_tx_out).await;
+        run_client_writer(writer, reliable_rx, observation_rx, wire_log_tx_out).await
     });
 
     // Handle incoming messages
@@ -74,10 +75,12 @@ pub(super) async fn handle_client(
     let mut last_seq = None;
 
     let handshake_deadline = tokio::time::Instant::now() + IO_TIMEOUT;
+    let mut streaming = false;
     let mut writer_finished = false;
     loop {
         let read = tokio::select! {
             biased;
+            _ = finish.changed() => break,
             _ = shutdown_rx.changed() => break,
             _ = &mut write_task => {
                 writer_finished = true;
@@ -204,7 +207,8 @@ pub(super) async fn handle_client(
                 }
 
                 // Request an immediate snapshot for this client if desired.
-                if hello.requested.stream_observations {
+                streaming = hello.requested.stream_observations;
+                if streaming {
                     // This is a required handshake consequence, not a best-effort
                     // gameplay command. Waiting here backpressures only this client
                     // task and preserves the bounded game-loop queue.
@@ -215,6 +219,8 @@ pub(super) async fn handle_client(
                         responder: ClientResponder::new(outbound.clone()),
                     };
                     tokio::select! {
+                        biased;
+                        _ = finish.changed() => break,
                         _ = shutdown_rx.changed() => break,
                         _ = &mut write_task => {
                             writer_finished = true;
@@ -288,6 +294,14 @@ pub(super) async fn handle_client(
         }
     }
 
+    let final_obs = finish.borrow().clone();
+    if let Some(obs) = final_obs {
+        return !writer_finished
+            && outbound.is_live()
+            && outbound.finish(streaming.then_some(obs)).await
+            && write_task.await.unwrap_or(false);
+    }
+
     // Clean up: remove client and release/promote controller if needed.
     {
         let mut broker = state.broker.write().await;
@@ -299,7 +313,7 @@ pub(super) async fn handle_client(
     // Cancel write task
     drop(outbound);
     if writer_finished {
-        return;
+        return true;
     }
     if tokio::time::timeout(CLIENT_WRITER_SHUTDOWN_TIMEOUT, &mut write_task)
         .await
@@ -308,4 +322,5 @@ pub(super) async fn handle_client(
         write_task.abort();
         let _ = write_task.await;
     }
+    true
 }

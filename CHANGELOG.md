@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Upgrade Adapter Protocol to 3.3.0. Drain replies and final snapshots on
+  live headless and interactive shutdown. Reject contradictory playable flags.
+
 - Adapter Protocol 3.2.1 tightens command and frame validation, correlation,
   observation ordering and connection cleanup. See `protocol/adapter/CHANGELOG.md`
   and `docs/adapter-tui-tetris.md` for compatibility and local resource limits.
