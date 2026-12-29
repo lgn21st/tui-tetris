@@ -39,8 +39,10 @@ python3 conformance/adapter_verify.py all --host 127.0.0.1 --port 7777
 ```
 
 The bundled client exercises selected portable happy paths: readiness, control
-claim, restart, applied-state acknowledgements and fixed-seed gameplay checkpoints.
-It compares persistent state at piece boundaries. Exact timers, events and
+claim, restart, guarded action acceptance and rejection, pre-action poses, applied-state acknowledgements and fixed-seed gameplay checkpoints.
+The `actions` check (also included in `all`) requires both optional capabilities
+`action_precondition` and `include_before`. For adapters without these extensions,
+run the other checks individually. The determinism check compares persistent state at piece boundaries. Exact timers, events and
 hashes across runs require a controlled logical clock. Passing it does not constitute full protocol conformance.
 Implementers MUST also cover the normative matrix in `SPEC.md`, including
 sequencing, authorization, atomic placement, backpressure, slow-client

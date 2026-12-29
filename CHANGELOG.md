@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.4.0 adds atomic action guards, optional pre-action poses
+  and active instance IDs. TTR2 preserves guarded commands in new G records.
+
 - Upgrade Adapter Protocol to 3.3.0. Drain replies and final snapshots on
   live headless and interactive shutdown. Reject contradictory playable flags.
 

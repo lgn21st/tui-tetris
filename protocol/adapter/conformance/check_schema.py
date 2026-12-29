@@ -20,6 +20,16 @@ for line in (root / "SPEC.md").read_text().splitlines():
     if line.startswith("{"):
         message = json.loads(line)
         validator.validate(message)
+        if message["type"] == "ack" and "before" in message:
+            before = message["before"]
+            validator.validate({**message, "before": {**before, "active": None}})
+            control = {k: v for k, v in message.items() if k not in ("applied_step", "state_hash")}
+            if validator.is_valid(control):
+                raise ValueError("control ack accepted with before")
+        if message["type"] == "error":
+            pose = {"episode_id": 3, "active_id": 18, "active": None}
+            if validator.is_valid({**message, "before": pose}):
+                raise ValueError("error accepted with before")
         if message["type"] == "observation" and message["playable"]:
             for flag in ("paused", "game_over"):
                 invalid = {**message, flag: True}

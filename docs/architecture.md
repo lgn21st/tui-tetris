@@ -138,7 +138,13 @@ change token. A matching digest alone cannot prove identical future play.
 
 A legacy tape that recorded a stale board on a same-step restart and lock may
 report a mismatch. Preserve the original and inspect the first divergent step.
-The TTR2 encoding and verification algorithm are unchanged.
+TTR2 preserves existing A and P records and outcome codes. Guarded actions
+use tab-separated `R G seed actions episode_id active_id x y rotation`
+records. A dash denotes an omitted seed or pose component. Older readers
+reject G records. Guard failure contributes outcome code 7. The session
+re-evaluates guards against the live piece before each command and captures
+its pre-action pose. The adapter alone tracks the response preference, so
+`include_before` has no effect on tape contents or hashes.
 
 ## Performance Contracts
 

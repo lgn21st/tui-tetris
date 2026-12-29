@@ -152,6 +152,8 @@ pub enum CommandMessage {
     Action {
         actions: ActionList,
         restart: Option<RestartCommand>,
+        precondition: Option<ActionGuard>,
+        include_before: bool,
     },
     Place {
         place: PlaceCommand,
@@ -176,7 +178,31 @@ struct CommandFields {
     restart: Option<RestartCommand>,
     #[serde(default, deserialize_with = "optional_object")]
     place: Option<PlaceCommand>,
+    #[serde(default, deserialize_with = "optional_object")]
+    precondition: Option<ActionGuard>,
+    #[serde(default, deserialize_with = "present")]
+    include_before: Option<bool>,
 }
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionGuard {
+    pub episode_id: u32,
+    pub active_id: u32,
+    #[serde(default, deserialize_with = "present")]
+    pub x: Option<i8>,
+    #[serde(default, deserialize_with = "present")]
+    pub y: Option<i8>,
+    #[serde(default, deserialize_with = "guard_rotation")]
+    pub rotation: Option<RotationLower>,
+}
+
+fn guard_rotation<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<RotationLower>, D::Error> {
+    string_enum(d).map(Some)
+}
+
 #[derive(Deserialize)]
 enum CommandTag {
     #[serde(rename = "command")]
@@ -373,9 +399,18 @@ pub fn parse_message(json: &str) -> Result<ParsedMessage, InvalidMessage> {
             (CommandMode::Action, Some(actions), restart, None)
                 if restart.is_none() || actions.0.contains(&ActionName::Restart) =>
             {
-                CommandMessage::Action { actions, restart }
+                CommandMessage::Action {
+                    actions,
+                    restart,
+                    precondition: f.precondition,
+                    include_before: f.include_before.unwrap_or(false),
+                }
             }
-            (CommandMode::Place, None, None, Some(place)) => CommandMessage::Place { place },
+            (CommandMode::Place, None, None, Some(place))
+                if f.precondition.is_none() && f.include_before.is_none() =>
+            {
+                CommandMessage::Place { place }
+            }
             _ => {
                 return Err(invalid(Some(Envelope {
                     kind: MessageKind::Command,

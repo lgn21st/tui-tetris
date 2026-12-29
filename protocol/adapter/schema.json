@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Tetris AI Adapter Protocol 3.3.0",
+  "title": "Tetris AI Adapter Protocol 3.4.0",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -19,6 +19,8 @@
           "type": "array",
           "items": { "type": "string", "enum": ["json"] }
         },
+        "action_precondition": { "type": "boolean" },
+        "include_before": { "type": "boolean" },
         "command_modes": {
           "type": "array",
           "items": { "type": "string", "enum": ["action", "place"] }
@@ -131,6 +133,27 @@
         }
       },
       "required": ["width", "height", "cells"]
+    },
+    "action_guard": {
+      "type": "object",
+      "properties": {
+        "episode_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "active_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "x": { "type": "integer", "minimum": -128, "maximum": 127 },
+        "y": { "type": "integer", "minimum": -128, "maximum": 127 },
+        "rotation": { "$ref": "#/definitions/rotation" }
+      },
+      "required": ["episode_id", "active_id"],
+      "additionalProperties": false
+    },
+    "before": {
+      "type": "object",
+      "properties": {
+        "episode_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "active_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "active": { "anyOf": [{ "$ref": "#/definitions/active_piece" }, { "type": "null" }] }
+      },
+      "required": ["episode_id", "active_id", "active"]
     },
     "active_piece": {
       "type": "object",
@@ -268,6 +291,8 @@
             "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
             "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
             "mode": { "const": "action" },
+            "precondition": { "$ref": "#/definitions/action_guard" },
+            "include_before": { "type": "boolean" },
             "actions": {
               "type": "array",
               "maxItems": 32,
@@ -339,6 +364,7 @@
         "game_over": { "type": "boolean" },
         "episode_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "active_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "piece_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "step_in_piece": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "board": { "$ref": "#/definitions/board" },
@@ -411,6 +437,7 @@
     "ack": {
       "dependencies": {
         "applied_step": ["state_hash"],
+        "before": ["applied_step", "state_hash"],
         "state_hash": ["applied_step"]
       },
       "type": "object",
@@ -419,6 +446,7 @@
         "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "status": { "type": "string", "enum": ["ok"] },
+        "before": { "$ref": "#/definitions/before" },
         "correlation_seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "applied_step": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "state_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
@@ -427,6 +455,7 @@
     },
     "error": {
       "type": "object",
+      "not": { "required": ["before"] },
       "properties": {
         "type": { "const": "error" },
         "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
@@ -442,6 +471,7 @@
             "invalid_place",
             "hold_unavailable",
             "snapshot_required",
+            "precondition_failed",
             "backpressure"
           ]
         },

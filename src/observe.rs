@@ -324,7 +324,7 @@ pub fn snapshot_from_observation(obs: &ObservationMessage) -> GameSnapshot {
         episode_id: obs.episode_id,
         seed: obs.seed,
         piece_id: obs.piece_id,
-        active_id: 0,
+        active_id: obs.active_id.unwrap_or_default(),
         step_in_piece: obs.step_in_piece,
         score: obs.score,
         level: obs.level,
@@ -507,6 +507,7 @@ mod tests {
             episode_id: 7,
             seed: 123,
             piece_id: 9,
+            active_id: Some(12),
             step_in_piece: 1,
             board: BoardSnapshot {
                 width: 10,
@@ -551,6 +552,7 @@ mod tests {
         assert_eq!(snap.episode_id, 7);
         assert_eq!(snap.seed, 123);
         assert_eq!(snap.piece_id, 9);
+        assert_eq!(snap.active_id, 12);
         assert_eq!(snap.step_in_piece, 1);
         assert_eq!(snap.score, 300);
         assert_eq!(snap.level, 2);
@@ -611,6 +613,7 @@ mod tests {
             episode_id: 7,
             seed: 123,
             piece_id: 9,
+            active_id: Some(12),
             step_in_piece: 1,
             board: BoardSnapshot {
                 width: 10,

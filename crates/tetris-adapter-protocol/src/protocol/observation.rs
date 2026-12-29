@@ -26,6 +26,8 @@ pub struct ObservationMessage {
     pub seed: u32,
     #[serde(rename = "piece_id")]
     pub piece_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_id: Option<u32>,
     #[serde(rename = "step_in_piece")]
     pub step_in_piece: u32,
     pub board: BoardSnapshot,
@@ -112,6 +114,17 @@ pub enum RotationLower {
     South,
     #[serde(rename = "west")]
     West,
+}
+
+impl From<tetris_core::core::ActiveSnapshot> for ActivePieceSnapshot {
+    fn from(piece: tetris_core::core::ActiveSnapshot) -> Self {
+        Self {
+            kind: piece.kind.into(),
+            rotation: piece.rotation.into(),
+            x: piece.x,
+            y: piece.y,
+        }
+    }
 }
 
 impl From<Rotation> for RotationLower {

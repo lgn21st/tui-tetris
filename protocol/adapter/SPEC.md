@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.3.0
+# Tetris AI Adapter Protocol 3.4.0
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,7 +10,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.3.0` in welcome messages.
+- Implementations of this release report `3.4.0` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -70,10 +70,16 @@ Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
 - `capabilities.features` is the union of `features_always` and
   `features_optional`.
 
+Two optional booleans in `welcome.capabilities` advertise action extensions:
+`action_precondition` and `include_before`. Absence means unsupported. These
+are command options, separate from the observation feature lists. Clients
+MUST check the corresponding capability before use and MUST NOT silently
+downgrade a guarded request to an unguarded one.
+
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.3.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.4.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -139,6 +145,43 @@ from another mode, unknown top-level command fields or null placeholders.
 - If restart parameters are present, actions MUST contain `restart`.
 - `restart.seed` is an unsigned 32-bit integer.
 
+A successful action ack confirms that the server processed the group in
+order. Individual inputs can be blocked or ignored, for example at a wall,
+during pause, or when hold is unavailable. There is no rollback of earlier
+actions and no guarantee of a particular resulting pose.
+
+#### Optional action guard and pre-action pose
+
+```json
+{"type":"command","seq":9,"ts":1730000001400,"mode":"action","actions":["moveLeft","hardDrop"],"precondition":{"episode_id":3,"active_id":18,"x":4,"rotation":"north"},"include_before":true}
+```
+
+- `precondition` requires unsigned 32-bit `episode_id` and `active_id`.
+  Optional `x`, `y` (signed 8-bit origin coordinates) and `rotation` match
+  the corresponding active fields exactly. Omitted pose fields are unconstrained.
+  A gravity step can invalidate a height check while leaving identity intact.
+- The authority MUST compare all supplied fields against live state immediately
+  before the first action, including effects of earlier commands in this step.
+  No input or tick may intervene between comparison and group execution.
+  An absent active piece or any mismatch MUST return `precondition_failed`
+  with the request sequence and execute zero actions. Other commands and
+  the regular tick still proceed. Refresh state before making a new decision.
+- The guard applies once, including for empty lists. Hold, restart or lock
+  inside an admitted group can change the target of later actions. A guard
+  does not test playability, timers or board contents.
+- `include_before` defaults to false and is independent of the guard.
+  When true, the successful ack MUST include `before` sampled at that same
+  boundary, with both IDs and an `active` object in observation format or
+  explicit null if absent. Otherwise omit `before`. Errors and control or
+  place acks never include it. Neither option is valid in place mode.
+- Missing IDs, unknown guard members, explicit null options and invalid
+  field types are malformed commands, distinct from a valid guard mismatch.
+
+```json
+{"type":"ack","seq":9,"ts":1730000001416,"status":"ok","correlation_seq":9,"applied_step":43,"state_hash":"e1bca4d1b673b8c2","before":{"episode_id":3,"active_id":18,"active":{"kind":"t","x":4,"y":13,"rotation":"north"}}}
+{"type":"error","seq":10,"ts":1730000001432,"code":"precondition_failed","message":"action precondition failed"}
+```
+
 ### 6.2 Place mode
 
 ```json
@@ -195,6 +238,12 @@ Data invariants:
 - `combo` is the current combo index; `-1` means no active chain.
 - `back_to_back` is the current back-to-back flag.
 - `active` is present when `playable` is true and MAY be absent otherwise.
+- Servers advertising action guards or pre-action poses MUST include
+  `active_id` in every observation. Within one episode this token changes
+  on spawn or replacement, including a hold swap of identical kinds. Movement
+  and rotation preserve it. When no active piece exists the token cannot
+  authorize an action. Pair it with `episode_id`, never infer it from
+  `piece_id`. Discard cached identities on reconnect or counter wrap.
 - `ghost_y` and `hold` are optional.
 - `events` contains zero to four events emitted by the represented logical
   transition, in causal order. It is never null. Retention beyond four events
@@ -209,7 +258,7 @@ Data invariants:
 Example:
 
 ```json
-{"type":"observation","seq":42,"ts":1730000001200,"logical_step":42,"playable":true,"paused":false,"game_over":false,"episode_id":0,"seed":1,"piece_id":12,"step_in_piece":0,"board":{"width":10,"height":20,"cells":[[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0]]},"board_id":123,"active":{"kind":"t","rotation":"north","x":4,"y":0},"ghost_y":17,"next":"i","next_queue":["i","o","t","s","z"],"can_hold":true,"events":[],"state_hash":"e1bca4d1b673b8c2","score":1200,"level":2,"lines":17,"combo":-1,"back_to_back":false,"timers":{"drop_ms":320,"lock_ms":120,"line_clear_ms":0}}
+{"type":"observation","seq":42,"ts":1730000001200,"logical_step":42,"playable":true,"paused":false,"game_over":false,"episode_id":0,"seed":1,"piece_id":12,"active_id":14,"step_in_piece":0,"board":{"width":10,"height":20,"cells":[[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0]]},"board_id":123,"active":{"kind":"t","rotation":"north","x":4,"y":0},"ghost_y":17,"next":"i","next_queue":["i","o","t","s","z"],"can_hold":true,"events":[],"state_hash":"e1bca4d1b673b8c2","score":1200,"level":2,"lines":17,"combo":-1,"back_to_back":false,"timers":{"drop_ms":320,"lock_ms":120,"line_clear_ms":0}}
 ```
 
 ## 8. Lifecycle and determinism
@@ -275,6 +324,7 @@ Required error codes:
 - `invalid_command`
 - `invalid_place`
 - `hold_unavailable`
+- `precondition_failed`
 - `snapshot_required`
 - `backpressure`
 
@@ -286,6 +336,8 @@ Conformance requires evidence for:
 - deterministic controller/observer lifecycle;
 - command authorization and post-application acknowledgement;
 - atomic place failures;
+- when supported, stale guards across gravity, hold, lock and restart,
+  same-step pose changes, blocked actions and requested pre-action poses;
 - complete schema-valid observations;
 - deterministic seeded restart;
 - bounded backpressure and slow-client isolation;

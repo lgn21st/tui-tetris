@@ -13,3 +13,16 @@
 {"valid":true,"message":{"type":"command","seq":18446744073709551615,"ts":0,"mode":"action","actions":[]}}
 {"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[{"hardDrop":null}]}}
 {"valid":false,"message":{"type":{"command":null},"seq":2,"ts":0,"mode":"action","actions":[]}}
+{"valid":true,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":["moveLeft"],"include_before":true,"precondition":{"episode_id":0,"active_id":1,"x":4,"y":-1,"rotation":"north"}}}
+{"valid":true,"message":{"type":"command","seq":3,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":1}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"active_id":1}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"rotation":null}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"x":128}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"piece_id":2}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"include_before":null}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"place","place":{"x":3,"useHold":false,"rotation":"east"},"include_before":false}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":null}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":4294967296}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"rotation":{"north":null}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"place","place":{"x":3,"useHold":false,"rotation":"east"},"precondition":{"episode_id":0,"active_id":1}}}

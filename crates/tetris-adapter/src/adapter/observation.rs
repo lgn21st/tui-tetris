@@ -6,7 +6,7 @@ use arrayvec::ArrayVec;
 
 use tetris_adapter_protocol::protocol::{
     ActivePieceSnapshot, BoardSnapshot, EventList, ObservationMessage, ObservationType,
-    PieceKindLower, RotationLower, StateHash, TSpinLower, TimersSnapshot, TransitionEvent,
+    PieceKindLower, StateHash, TSpinLower, TimersSnapshot, TransitionEvent,
 };
 use tetris_core::core::GameSnapshot;
 use tetris_core::types::{CoreLastEvent, TSpinKind};
@@ -43,12 +43,7 @@ pub fn build_observation(
     let state_hash = observation_hash(snap, &core_events);
 
     let next_queue = std::array::from_fn(|index| PieceKindLower::from(snap.next_queue[index]));
-    let active = snap.active.map(|piece| ActivePieceSnapshot {
-        kind: PieceKindLower::from(piece.kind),
-        rotation: RotationLower::from(piece.rotation),
-        x: piece.x,
-        y: piece.y,
-    });
+    let active = snap.active.map(ActivePieceSnapshot::from);
 
     ObservationMessage {
         msg_type: ObservationType::Observation,
@@ -61,6 +56,7 @@ pub fn build_observation(
         episode_id: snap.episode_id,
         seed: snap.seed,
         piece_id: snap.piece_id,
+        active_id: Some(snap.active_id),
         step_in_piece: snap.step_in_piece,
         board: BoardSnapshot {
             width: 10,

@@ -1704,6 +1704,7 @@ fn seeded_fixed_steps_reproduce_snapshots_events_and_command_outcomes() {
         match step % 64 {
             0 => input.remote.push(GameCommand::Actions {
                 actions: [GameAction::Restart].into_iter().collect(),
+                precondition: None,
                 restart_seed: Some(321),
             }),
             1 => input.remote.push(GameCommand::action(GameAction::Hold)),

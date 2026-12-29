@@ -5,9 +5,11 @@ use super::observation_schedule::ObservationSchedule;
 use super::runtime::{ClientResponder, InboundCommand, InboundPayload};
 use arrayvec::ArrayVec;
 use std::sync::Arc;
-use tetris_adapter_protocol::protocol::{create_applied_ack, create_error};
+use tetris_adapter_protocol::protocol::{
+    BeforeSnapshot, ErrorCode, create_applied_ack, create_error,
+};
 use tetris_session::engine::session::{
-    MAX_COMMANDS_PER_STEP, SessionRuntime, StepInput, Transition,
+    CommandError, MAX_COMMANDS_PER_STEP, SessionRuntime, StepInput, Transition,
 };
 
 impl InboundCommand {
@@ -47,18 +49,28 @@ impl PendingReplies {
         let mut hash = None;
         for ((seq, responder), outcome) in self.0.into_iter().zip(&transition.command_outcomes) {
             match outcome {
-                Ok(()) => {
+                Ok(before) => {
                     let identity = hash.get_or_insert_with(|| {
                         observation_hash(session.snapshot(), &transition.events)
                     });
-                    responder.send_ack(create_applied_ack(
+                    let mut ack = create_applied_ack(seq, seq, session.logical_step(), *identity);
+                    if responder.include_before {
+                        ack.before = before.map(|b| BeforeSnapshot {
+                            episode_id: b.episode_id,
+                            active_id: b.active_id,
+                            active: b.active.map(Into::into),
+                        });
+                    }
+                    responder.send_ack(ack);
+                }
+                Err(CommandError::PreconditionFailed) => {
+                    responder.send_error(create_error(
                         seq,
-                        seq,
-                        session.logical_step(),
-                        *identity,
+                        ErrorCode::PreconditionFailed,
+                        "action precondition failed",
                     ));
                 }
-                Err(error) => {
+                Err(CommandError::Place(error)) => {
                     responder.send_error(create_error(
                         seq,
                         map_place_error_code(*error),

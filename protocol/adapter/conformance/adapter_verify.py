@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.3.0."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.4.0."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-PROTOCOL_VERSION = "3.3.0"
+PROTOCOL_VERSION = "3.4.0"
 
 
 class AdapterClient:
@@ -23,6 +23,7 @@ class AdapterClient:
         self.timeout = timeout
         self.last_seq = -1
         self.last_step = -1
+        self.expect_active_id = False
 
     def close(self) -> None:
         self.reader.close()
@@ -43,6 +44,10 @@ class AdapterClient:
             raise RuntimeError("adapter message is not a JSON object")
         if message.get("type") == "observation":
             validate_observation(message)
+            if self.expect_active_id:
+                token = message.get("active_id")
+                if type(token) is not int or not 0 <= token <= 0xFFFFFFFF:
+                    raise RuntimeError("missing or invalid active_id")
             if message["seq"] <= self.last_seq or message["logical_step"] < self.last_step:
                 raise RuntimeError("stale observation")
             self.last_seq = message["seq"]
@@ -81,6 +86,8 @@ class AdapterClient:
         ruleset_id = welcome.get("ruleset_id")
         if not isinstance(ruleset_id, str) or not ruleset_id:
             raise RuntimeError(f"welcome is missing a non-empty ruleset_id: {welcome}")
+        caps = welcome["capabilities"]
+        self.expect_active_id = any(caps.get(key) is True for key in ("action_precondition", "include_before"))
         observation = None
         if stream:
             observation = self.wait_for(lambda message: message.get("type") == "observation")
@@ -114,8 +121,8 @@ def validate_observation(message: dict[str, Any]) -> None:
     missing = sorted(required.difference(message))
     if missing:
         raise RuntimeError(f"observation missing fields: {missing}")
-    if message["playable"] and not isinstance(message.get("active"), dict):
-        raise RuntimeError("playable observation lacks an active piece")
+    if message["playable"] and (message["paused"] or message["game_over"] or not isinstance(message.get("active"), dict)):
+        raise RuntimeError("inconsistent playable observation")
     if not re.fullmatch("[0-9a-f]{16}", str(message["state_hash"])):
         raise RuntimeError("invalid state hash")
     board = message["board"]
@@ -244,10 +251,45 @@ def verify_determinism(args: argparse.Namespace) -> None:
         raise RuntimeError(f"seeded gameplay differs at checkpoint {index}")
 
 
+def verify_actions(args: argparse.Namespace) -> None:
+    client = AdapterClient(args.host, args.port, args.timeout)
+    try:
+        welcome, baseline = client.hello(role="controller", stream=True)
+        caps = welcome["capabilities"]
+        if caps.get("action_precondition") is not True or caps.get("include_before") is not True:
+            raise RuntimeError("guarded action verification requires both action capabilities")
+        assert baseline is not None
+        current = restart_episode(client, baseline, args.seed)
+        identity = {key: current[key] for key in ("episode_id", "active_id")}
+        client.send(dict(command(3, ["hardDrop"]), precondition=identity, include_before=True))
+        ack = client.wait_for(lambda m: m["type"] == "ack" and m["seq"] == 3)
+        before = ack["before"]
+        if (ack["correlation_seq"] != 3 or not isinstance(before["active"], dict)
+                or not {"x", "y", "rotation", "kind"} <= before["active"].keys()
+                or not isinstance(ack.get("applied_step"), int)
+                or not re.fullmatch("[0-9a-f]{16}", str(ack.get("state_hash")))
+                or any(before[key] != value for key, value in identity.items())):
+            raise RuntimeError(f"wrong pre-action identity: {ack}")
+        client.send(dict(command(4, ["hardDrop"]), precondition=identity))
+        deadline = time.monotonic() + client.timeout
+        while time.monotonic() < deadline:
+            reply = client.read()
+            if reply["type"] == "observation":
+                continue
+            if ("before" in reply or
+                    (reply["type"], reply["seq"], reply.get("code")) != ("error", 4, "precondition_failed")):
+                raise RuntimeError(f"stale action was not rejected: {reply}")
+            return
+        raise TimeoutError("missing stale-action response")
+    finally:
+        client.close()
+
+
 CHECKS = {
     "ready": verify_ready,
     "claim": verify_claim,
     "restart": verify_restart,
+    "actions": verify_actions,
     "determinism": verify_determinism,
 }
 
@@ -268,7 +310,7 @@ def main() -> int:
             check(args)
             print(f"OK: {name}")
             time.sleep(0.05)
-    except (AssertionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
+    except (AssertionError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 2
     return 0

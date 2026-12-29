@@ -1,6 +1,8 @@
 //! Stable command recording and deterministic replay verification.
 
-use crate::engine::session::{CommandOutcome, GameCommand, SessionRuntime, StepInput};
+use crate::engine::session::{
+    ActionPrecondition, CommandError, CommandOutcome, GameCommand, SessionRuntime, StepInput,
+};
 use arrayvec::ArrayVec;
 use tetris_core::core::{GameSnapshot, stable_state_hash};
 use tetris_core::types::{GameAction, Rotation};
@@ -41,8 +43,9 @@ pub fn transition_hash(
     hash_bytes(&mut hash, &(outcomes.len() as u64).to_le_bytes());
     for outcome in outcomes {
         let code = match outcome {
-            Ok(()) => 0,
-            Err(error) => match error {
+            Ok(_) => 0,
+            Err(CommandError::PreconditionFailed) => 7,
+            Err(CommandError::Place(error)) => match error {
                 crate::engine::place::PlaceError::HoldUnavailable => 1,
                 crate::engine::place::PlaceError::RotationBlocked => 2,
                 crate::engine::place::PlaceError::XOutOfBounds => 3,
@@ -142,6 +145,7 @@ impl ReplayTape {
                     GameCommand::Actions {
                         actions,
                         restart_seed,
+                        precondition,
                     } => {
                         let seed = restart_seed.map_or_else(|| "-".into(), |v| v.to_string());
                         let actions = actions
@@ -149,7 +153,20 @@ impl ReplayTape {
                             .map(GameAction::as_str)
                             .collect::<Vec<_>>()
                             .join(",");
-                        output.push_str(&format!("R\tA\t{seed}\t{actions}\n"));
+                        if let Some(p) = precondition {
+                            let axis =
+                                |v: Option<i8>| v.map_or_else(|| "-".into(), |n| n.to_string());
+                            output.push_str(&format!(
+                                "R\tG\t{seed}\t{actions}\t{}\t{}\t{}\t{}\t{}\n",
+                                p.episode_id,
+                                p.active_id,
+                                axis(p.x),
+                                axis(p.y),
+                                p.rotation.map_or("-", |r| r.as_str())
+                            ));
+                        } else {
+                            output.push_str(&format!("R\tA\t{seed}\t{actions}\n"));
+                        }
                     }
                     GameCommand::Place {
                         x,
@@ -215,7 +232,31 @@ impl ReplayTape {
                         .local
                         .try_push(action.parse().map_err(|_| "invalid local action")?)
                         .map_err(|_| "too many local actions")?,
-                    ["R", "A", seed, actions] => {
+                    ["R", tag, seed, actions, rest @ ..] if matches!(*tag, "A" | "G") => {
+                        let axis = |s: &str| {
+                            if s == "-" {
+                                Ok(None)
+                            } else {
+                                s.parse::<i8>()
+                                    .map(Some)
+                                    .map_err(|_| "invalid guard coordinate")
+                            }
+                        };
+                        let precondition = match (*tag, rest) {
+                            ("A", []) => None,
+                            ("G", [episode, active, x, y, r]) => Some(ActionPrecondition {
+                                episode_id: episode.parse().map_err(|_| "invalid guard episode")?,
+                                active_id: active.parse().map_err(|_| "invalid guard instance")?,
+                                x: axis(x)?,
+                                y: axis(y)?,
+                                rotation: if *r == "-" {
+                                    None
+                                } else {
+                                    Some(r.parse().map_err(|_| "invalid guard rotation")?)
+                                },
+                            }),
+                            _ => return Err("invalid action record".into()),
+                        };
                         let restart_seed = if *seed == "-" {
                             None
                         } else {
@@ -233,6 +274,7 @@ impl ReplayTape {
                             .remote
                             .try_push(GameCommand::Actions {
                                 actions: parsed,
+                                precondition,
                                 restart_seed,
                             })
                             .map_err(|_| "too many commands")?;

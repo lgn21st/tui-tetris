@@ -20,6 +20,7 @@ pub enum GameCommand {
     Actions {
         actions: ArrayVec<GameAction, 32>,
         restart_seed: Option<u32>,
+        precondition: Option<ActionPrecondition>,
     },
     Place {
         x: i8,
@@ -35,11 +36,47 @@ impl GameCommand {
         Self::Actions {
             actions,
             restart_seed: None,
+            precondition: None,
         }
     }
 }
 
-pub type CommandOutcome = Result<(), PlaceError>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionPrecondition {
+    pub episode_id: u32,
+    pub active_id: u32,
+    pub x: Option<i8>,
+    pub y: Option<i8>,
+    pub rotation: Option<Rotation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionBefore {
+    pub episode_id: u32,
+    pub active_id: u32,
+    pub active: Option<tetris_core::core::ActiveSnapshot>,
+}
+
+impl ActionPrecondition {
+    fn matches(self, before: ActionBefore) -> bool {
+        self.episode_id == before.episode_id
+            && self.active_id == before.active_id
+            && before.active.is_some_and(|piece| {
+                self.x.is_none_or(|x| x == piece.x)
+                    && self.y.is_none_or(|y| y == piece.y)
+                    && self.rotation.is_none_or(|r| r == piece.rotation)
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandError {
+    Place(PlaceError),
+    PreconditionFailed,
+}
+
+/// Actions carry the pose at dispatch. Placement has no action pose.
+pub type CommandOutcome = Result<Option<ActionBefore>, CommandError>;
 
 /// Complete input accepted at one authoritative logical-step boundary.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -173,7 +210,17 @@ fn apply_game_command(game: &mut GameState, command: &GameCommand) -> CommandOut
         GameCommand::Actions {
             actions,
             restart_seed,
+            precondition,
         } => {
+            // The cached snapshot still represents the preceding step here.
+            let before = ActionBefore {
+                episode_id: game.episode_id(),
+                active_id: game.active_id(),
+                active: game.active().map(Into::into),
+            };
+            if precondition.is_some_and(|guard| !guard.matches(before)) {
+                return Err(CommandError::PreconditionFailed);
+            }
             let mut restart_seed = *restart_seed;
             for &action in actions {
                 if action == GameAction::Restart
@@ -184,12 +231,14 @@ fn apply_game_command(game: &mut GameState, command: &GameCommand) -> CommandOut
                 }
                 let _ = game.apply_action(action);
             }
-            Ok(())
+            Ok(Some(before))
         }
         GameCommand::Place {
             x,
             rotation,
             use_hold,
-        } => apply_place(game, *x, *rotation, *use_hold),
+        } => apply_place(game, *x, *rotation, *use_hold)
+            .map(|_| None)
+            .map_err(CommandError::Place),
     }
 }

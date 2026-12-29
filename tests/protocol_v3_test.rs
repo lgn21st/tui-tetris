@@ -19,7 +19,7 @@ fn event(lines: u32) -> TransitionEvent {
 
 #[test]
 fn v3_observation_exposes_logical_step_and_all_events() {
-    assert_eq!(PROTOCOL_VERSION, "3.3.0");
+    assert_eq!(PROTOCOL_VERSION, "3.4.0");
     let mut game = GameState::new(3);
     game.start();
     let observation = build_observation(8, 21, &game.snapshot(), &[event(1), event(2)]);
@@ -38,6 +38,7 @@ fn applied_ack_correlates_command_with_authoritative_state() {
 
     assert_eq!(json["seq"], 11);
     assert_eq!(json["correlation_seq"], 7);
+    assert!(json.get("before").is_none());
     assert_eq!(json["applied_step"], 42);
     assert_eq!(json["state_hash"], "0000000000000abc");
 }

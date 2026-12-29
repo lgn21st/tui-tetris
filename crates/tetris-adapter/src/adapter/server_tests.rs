@@ -29,6 +29,7 @@ fn test_map_command_action_mode() {
         ClientCommand::Actions {
             actions,
             restart_seed,
+            ..
         } => {
             assert_eq!(
                 actions.as_slice(),

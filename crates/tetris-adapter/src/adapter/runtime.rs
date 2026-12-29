@@ -34,11 +34,15 @@ pub struct InboundCommand {
 #[derive(Clone)]
 pub(super) struct ClientResponder {
     outbound: ClientOutboundSender,
+    pub(super) include_before: bool,
 }
 
 impl ClientResponder {
     pub(super) fn new(outbound: ClientOutboundSender) -> Self {
-        Self { outbound }
+        Self {
+            outbound,
+            include_before: false,
+        }
     }
 
     pub(super) fn send_ack(&self, ack: AckMessage) -> bool {

@@ -22,6 +22,7 @@ pub(super) fn map_command(cmd: &CommandMessage) -> ClientCommand {
         CommandMessage::Action {
             actions: ActionList(list),
             restart,
+            precondition,
             ..
         } => {
             let mut actions = ArrayVec::new();
@@ -41,6 +42,15 @@ pub(super) fn map_command(cmd: &CommandMessage) -> ClientCommand {
             }
             ClientCommand::Actions {
                 actions,
+                precondition: precondition.map(|p| {
+                    tetris_session::engine::session::ActionPrecondition {
+                        episode_id: p.episode_id,
+                        active_id: p.active_id,
+                        x: p.x,
+                        y: p.y,
+                        rotation: p.rotation.map(Into::into),
+                    }
+                }),
                 restart_seed: restart.as_ref().map(|r| r.seed),
             }
         }

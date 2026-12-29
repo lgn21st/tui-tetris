@@ -1,6 +1,8 @@
 use arrayvec::ArrayVec;
 use tetris_core::types::{GameAction, TICK_MS};
-use tetris_session::engine::session::{GameCommand, SessionRuntime, StepInput};
+use tetris_session::engine::session::{
+    ActionPrecondition, CommandError, GameCommand, SessionRuntime, StepInput,
+};
 
 #[test]
 fn session_applies_remote_commands_before_local_actions_and_ticks_once() {
@@ -41,6 +43,7 @@ fn session_keeps_ordered_events_for_multiple_locks_in_one_step() {
     actions.push(GameAction::HardDrop);
     let input = StepInput::default().with_remote(GameCommand::Actions {
         actions,
+        precondition: None,
         restart_seed: None,
     });
 
@@ -140,4 +143,172 @@ fn event_limit_does_not_limit_gameplay() {
     assert_eq!(session.snapshot().board_id, 6);
     assert_eq!(result.events.len(), 4);
     assert!(session.transition(&StepInput::default()).events.is_empty());
+}
+
+fn guard(session: &SessionRuntime) -> ActionPrecondition {
+    let s = session.snapshot();
+    ActionPrecondition {
+        episode_id: s.episode_id,
+        active_id: s.active_id,
+        x: None,
+        y: None,
+        rotation: None,
+    }
+}
+
+fn guarded(p: ActionPrecondition) -> GameCommand {
+    GameCommand::Actions {
+        actions: [GameAction::MoveLeft, GameAction::HardDrop]
+            .into_iter()
+            .collect(),
+        restart_seed: None,
+        precondition: Some(p),
+    }
+}
+
+#[test]
+fn gravity_changes_pose_but_not_instance_and_rejection_is_atomic() {
+    let mut session = SessionRuntime::new(3);
+    let identity = guard(&session);
+    let initial = session.game().active().unwrap();
+    for _ in 0..100 {
+        session.transition(&StepInput::default());
+        if session.game().active().unwrap().y != initial.y {
+            break;
+        }
+    }
+    let actual = session.game().active().unwrap();
+    assert_ne!(actual.y, initial.y);
+    let input = StepInput::default()
+        .with_remote(guarded(ActionPrecondition {
+            y: Some(initial.y),
+            ..identity
+        }))
+        .with_remote(guarded(identity))
+        .with_remote(guarded(identity));
+    let result = session.transition(&input);
+    assert_eq!(
+        result.command_outcomes[0],
+        Err(CommandError::PreconditionFailed)
+    );
+    assert_eq!(
+        result.command_outcomes[1].unwrap().unwrap().active,
+        Some(actual.into())
+    );
+    assert_eq!(
+        result.command_outcomes[2],
+        Err(CommandError::PreconditionFailed)
+    );
+    assert_eq!(session.snapshot().piece_id, 2);
+}
+
+#[test]
+fn hold_and_restart_invalidate_old_guards_and_replay_preserves_them() {
+    use tetris_session::engine::replay::{ReplayTape, replay_and_verify};
+    let mut session = SessionRuntime::new(3);
+    let first = guard(&session);
+    let setup = StepInput::default()
+        .with_remote(GameCommand::action(GameAction::Hold))
+        .with_remote(GameCommand::action(GameAction::HardDrop));
+    session.transition(&setup);
+    let old = guard(&session);
+    let piece = session.snapshot().piece_id;
+    let swap = StepInput::default()
+        .with_remote(GameCommand::action(GameAction::Hold))
+        .with_remote(guarded(old));
+    let result = session.transition(&swap);
+    assert_eq!(session.snapshot().piece_id, piece);
+    assert_ne!(guard(&session).active_id, old.active_id);
+    assert_eq!(
+        result.command_outcomes[1],
+        Err(CommandError::PreconditionFailed)
+    );
+    let restart = StepInput::default()
+        .with_remote(GameCommand::action(GameAction::Restart))
+        .with_remote(guarded(first));
+    assert_eq!(
+        session.transition(&restart).command_outcomes[1],
+        Err(CommandError::PreconditionFailed)
+    );
+    assert_eq!(guard(&session).active_id, first.active_id);
+    let pose = session.game().active().unwrap();
+    let exact = ActionPrecondition {
+        x: Some(pose.x),
+        y: Some(pose.y),
+        rotation: Some(pose.rotation),
+        ..guard(&session)
+    };
+    let tape = ReplayTape::record(
+        3,
+        vec![
+            setup,
+            swap,
+            restart,
+            StepInput::default().with_remote(guarded(exact)),
+        ],
+    );
+    let decoded = ReplayTape::decode(&tape.encode()).unwrap();
+    assert_eq!(decoded.records(), tape.records());
+    replay_and_verify(&decoded).unwrap();
+}
+
+#[test]
+fn rotation_guard_reads_the_live_piece_and_failure_preserves_the_tick() {
+    let mut session = SessionRuntime::new(1);
+    let mut reference = SessionRuntime::new(1);
+    let stale = ActionPrecondition {
+        rotation: Some(session.game().active().unwrap().rotation),
+        ..guard(&session)
+    };
+    let input = StepInput::default().with_remote(GameCommand::action(GameAction::RotateCw));
+    reference.transition(&input);
+    let result = session.transition(&input.with_remote(guarded(stale)));
+    assert_eq!(
+        result.command_outcomes[1],
+        Err(CommandError::PreconditionFailed)
+    );
+    assert_eq!(session.snapshot(), reference.snapshot());
+    assert_eq!(session.logical_step(), reference.logical_step());
+}
+
+#[test]
+fn blocked_rotation_is_processed_without_a_pose_change() {
+    use tetris_core::{
+        core::GameState,
+        types::{BOARD_HEIGHT, BOARD_WIDTH, PieceKind},
+    };
+    let mut game = GameState::new(1);
+    game.start();
+    for _ in 0..5 {
+        game.apply_action(GameAction::SoftDrop);
+    }
+    let piece = game.active().unwrap();
+    for y in 0..BOARD_HEIGHT as i8 {
+        for x in 0..BOARD_WIDTH as i8 {
+            if !piece.shape().contains(&(x - piece.x, y - piece.y)) {
+                game.board_mut().set(x, y, Some(PieceKind::I));
+            }
+        }
+    }
+    let mut session = SessionRuntime::from_game(game);
+    let result = session
+        .transition(&StepInput::default().with_remote(GameCommand::action(GameAction::RotateCw)));
+    assert!(result.command_outcomes[0].is_ok());
+    assert_eq!(session.game().active(), Some(piece));
+}
+
+#[test]
+fn absent_piece_rejects_guards_but_unguarded_restart_reports_absence() {
+    let mut session = SessionRuntime::from_game(tetris_core::core::GameState::new(1));
+    assert!(session.game().active().is_none());
+    let input = StepInput::default()
+        .with_remote(guarded(guard(&session)))
+        .with_remote(GameCommand::action(GameAction::Restart));
+    let result = session.transition(&input);
+    assert_eq!(
+        result.command_outcomes[0],
+        Err(CommandError::PreconditionFailed)
+    );
+    assert_eq!(result.command_outcomes[1].unwrap().unwrap().active, None);
+    assert!(session.game().active().is_some());
 }

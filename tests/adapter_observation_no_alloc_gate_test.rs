@@ -51,6 +51,7 @@ fn with_alloc_counting<F: FnOnce()>(f: F) -> usize {
 fn adapter_observation_build_and_serialize_is_allocation_free() {
     let count = with_alloc_counting(|| {
         for command in [
+            r#"{"type":"command","seq":4,"ts":1,"mode":"action","actions":["rotateCw"],"precondition":{"episode_id":2,"active_id":5,"rotation":"north","x":3,"y":-1},"include_before":true}"#,
             r#"{"type":"command","seq":2,"ts":1,"mode":"action","actions":["moveLeft","hardDrop"]}"#,
             r#"{"type":"command","seq":3,"ts":1,"mode":"place","place":{"rotation":"north","x":3,"useHold":true}}"#,
         ] {

@@ -256,12 +256,20 @@ pub(super) async fn handle_client(
 
                 // Map command into an inbound command for the game loop.
                 let mapped = map_command(&cmd);
+                let mut responder = ClientResponder::new(outbound.clone());
+                responder.include_before = matches!(
+                    cmd,
+                    CommandMessage::Action {
+                        include_before: true,
+                        ..
+                    }
+                );
                 // Backpressure: bounded queue.
                 match command_tx.try_send(InboundCommand {
                     client_id,
                     seq,
                     payload: InboundPayload::Command(mapped),
-                    responder: ClientResponder::new(outbound.clone()),
+                    responder,
                 }) {
                     Ok(()) => {
                         // Ack will be sent by the game loop after the command is applied.

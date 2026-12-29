@@ -1,5 +1,15 @@
 # Adapter Protocol Changelog
 
+## 3.4.0
+
+- Discover `action_precondition` and `include_before` in welcome capabilities.
+  Use observation `episode_id` and `active_id` to guard an action group, with
+  optional pose checks. A mismatch returns `precondition_failed`.
+- Request `before` on successful action acks to recover the execution pose.
+  The final step hash and individual move success have different meanings.
+- Existing unguarded commands retain their behavior. Check capabilities before
+  sending either option. Never retry a stale decision without its guard.
+
 ## 3.3.0
 
 - Require bounded local flush of pending replies and final streaming snapshots

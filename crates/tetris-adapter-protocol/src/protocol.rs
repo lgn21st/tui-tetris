@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.3.0";
+pub const PROTOCOL_VERSION: &str = "3.4.0";
 
 mod version;
 pub use version::is_compatible_protocol_version;
@@ -53,6 +53,8 @@ pub enum ErrorCode {
     ControllerActive,
     #[serde(rename = "invalid_command")]
     InvalidCommand,
+    #[serde(rename = "precondition_failed")]
+    PreconditionFailed,
     #[serde(rename = "invalid_place")]
     InvalidPlace,
     #[serde(rename = "hold_unavailable")]
@@ -89,6 +91,10 @@ pub struct WelcomeMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerCapabilities {
+    #[serde(default)]
+    pub action_precondition: bool,
+    #[serde(default)]
+    pub include_before: bool,
     pub formats: [CapabilityFormat; 1],
     #[serde(rename = "command_modes")]
     pub command_modes: [CapabilityCommandMode; 2],
@@ -184,6 +190,15 @@ pub struct AckMessage {
     pub applied_step: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_hash: Option<StateHash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<BeforeSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeforeSnapshot {
+    pub episode_id: u32,
+    pub active_id: u32,
+    pub active: Option<ActivePieceSnapshot>,
 }
 
 /// Error message
@@ -242,6 +257,8 @@ pub fn create_welcome(
         controller_id,
         game_id: "tui-tetris".to_string(),
         capabilities: ServerCapabilities {
+            action_precondition: true,
+            include_before: true,
             formats: [CapabilityFormat::Json],
             command_modes: [CapabilityCommandMode::Action, CapabilityCommandMode::Place],
             features: vec![
@@ -285,6 +302,7 @@ pub fn create_welcome(
 pub fn create_ack(seq: u64, correlation_seq: u64) -> AckMessage {
     AckMessage {
         msg_type: AckType::Ack,
+        before: None,
         seq,
         ts: current_timestamp_ms(),
         status: AckStatus::Ok,
@@ -303,6 +321,7 @@ pub fn create_applied_ack(
 ) -> AckMessage {
     AckMessage {
         msg_type: AckType::Ack,
+        before: None,
         seq,
         ts: current_timestamp_ms(),
         status: AckStatus::Ok,
@@ -350,7 +369,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.3.0");
+        assert_eq!(PROTOCOL_VERSION, "3.4.0");
     }
     use tetris_core::types::CoreLastEvent;
 

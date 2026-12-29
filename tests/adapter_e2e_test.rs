@@ -274,6 +274,7 @@ async fn adapter_hello_command_ack_and_observation() {
         InboundPayload::Command(ClientCommand::Actions {
             actions,
             restart_seed,
+            ..
         }) => {
             assert_eq!(actions.as_slice(), [GameAction::MoveLeft]);
             assert_eq!(*restart_seed, None);
@@ -1123,7 +1124,8 @@ fn same_step_snapshot_repeats_lock_events_and_ack_identity() {
         &[tetris_core::types::GameAction::MoveRight],
         true,
     );
-    assert_eq!(transition.command_outcomes.as_slice(), &[Ok(()), Ok(())]);
+    assert_eq!(transition.command_outcomes.len(), 2);
+    assert!(transition.command_outcomes.iter().all(Result::is_ok));
     assert_eq!(session.logical_step(), 3);
     assert_eq!(session.snapshot().active.unwrap().x, 4);
     assert!(adapter.as_ref().unwrap().send(broadcast.unwrap()));
@@ -1160,7 +1162,7 @@ fn automatic_top_out_flushes_even_with_initial_request_pending() {
     let hello = serde_json::to_string(&create_hello(1, "drain", "3.2.1")).unwrap();
     writeln!(socket, "{hello}").unwrap();
     let mut reader = std::io::BufReader::new(socket);
-    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.3.0");
+    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.4.0");
     // Advance gravity alone. Leave the hello request queued and suppress broadcasts.
     for _ in 0..50_000 {
         tui_tetris::runtime::advance(&mut session, &mut schedule, std::iter::empty(), &[], false);
@@ -1213,7 +1215,7 @@ fn live_budget_exit_flushes_five_lock_result_before_eof() {
     socket
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    let hello = serde_json::to_string(&create_hello(1, "budget", "3.3.0")).unwrap();
+    let hello = serde_json::to_string(&create_hello(1, "budget", "3.4.0")).unwrap();
     let command = serde_json::json!({
         "type":"command","seq":2,"ts":1,"mode":"action","actions":vec!["hardDrop";5]
     });
@@ -1278,4 +1280,86 @@ fn closed_report_pipe_returns_an_io_error_without_panicking() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+}
+
+#[tokio::test]
+async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
+    use serde_json::json;
+    let (server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
+    let (mut lines, mut writer) = support::connect(addr).await;
+    let mut hello = create_hello(1, "guards", "3.4.0");
+    hello.requested.stream_observations = false;
+    support::write_json_line(&mut writer, &hello).await;
+    let welcome = read_json_line(&mut lines).await;
+    assert_eq!(welcome["capabilities"]["action_precondition"], true);
+    assert_eq!(welcome["capabilities"]["include_before"], true);
+    let mut session = SessionRuntime::new(3);
+    let mut schedule = ObservationSchedule::new(session.snapshot(), 20);
+    let initial = build_observation(1, 0, session.snapshot(), &[]);
+    let id = json!({"episode_id":initial.episode_id,"active_id":initial.active_id.unwrap()});
+    let mut strict = id.clone();
+    strict["y"] = json!(initial.active.unwrap().y);
+    // No stream: the client misses a gravity step before its batch executes.
+    for _ in 0..100 {
+        session.transition(&Default::default());
+        if json!(session.game().active().unwrap().y) != strict["y"] {
+            break;
+        }
+    }
+    let actual = session.game().active().unwrap();
+    let mut old_x = id.clone();
+    old_x["x"] = json!(actual.x);
+    let mut commands = Vec::new();
+    for (seq, guard, actions) in [
+        (2, strict, vec!["hardDrop"]),
+        (3, id.clone(), vec!["moveLeft"; 10]),
+        (4, old_x, vec!["hardDrop"]),
+        (5, id.clone(), vec!["moveLeft"]),
+        (6, id.clone(), vec![]),
+        (7, id, vec![]),
+    ] {
+        let mut request = json!({"type":"command","seq":seq,"ts":0,"mode":"action","actions":actions,
+            "include_before":seq!=7});
+        if seq != 6 {
+            request["precondition"] = guard;
+        }
+        support::write_json_line(&mut writer, &request).await;
+        commands.push(
+            tokio::time::timeout(Duration::from_secs(2), inbound.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    tui_tetris::runtime::advance(
+        &mut session,
+        &mut schedule,
+        commands.into_iter(),
+        &[],
+        false,
+    );
+    let mut replies = Vec::new();
+    for seq in 2..=7 {
+        let reply = read_json_line(&mut lines).await;
+        assert_eq!(reply["seq"], seq);
+        if seq == 2 || seq == 4 {
+            assert_eq!(reply["code"], "precondition_failed");
+            assert!(reply.get("before").is_none());
+        } else {
+            assert_eq!(reply["type"], "ack");
+            if seq == 7 {
+                assert!(reply.get("before").is_none());
+            } else {
+                assert_eq!(reply["before"]["active"]["y"], actual.y);
+            }
+            assert_eq!(reply["applied_step"], session.logical_step());
+        }
+        replies.push(reply);
+    }
+    assert_eq!(replies[1]["before"]["active"]["x"], actual.x);
+    assert_ne!(replies[1]["before"], replies[3]["before"]);
+    assert_eq!(replies[3]["before"], replies[4]["before"]);
+    assert_eq!(replies[1]["state_hash"], replies[4]["state_hash"]);
+    assert_eq!(session.game().piece_id(), 1);
+    server.abort();
 }
