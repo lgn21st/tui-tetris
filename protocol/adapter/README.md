@@ -9,6 +9,9 @@ recorded in `VERSION`; the current release notes are in `CHANGELOG.md`.
 - `schema.json`: machine-readable JSON Schema for protocol messages.
 - `profiles/tcp-json-lines.md`: TCP newline-delimited JSON transport profile.
 - `conformance/adapter_verify.py`: selected black-box happy-path checks.
+- `conformance/integer-frames.tsv`: expected validity, a tab, then raw JSON.
+  Parse the bytes after the tab directly. Re-encoding can erase spelling
+  differences. Use the bundled checker alongside Draft 7 for captures.
 - `conformance/commands.jsonl`: shared positive and negative command vectors.
 - `conformance/check_schema.py`: Draft 7 schema, examples, vectors and optional
   JSON-Lines capture validation. Run `uv run conformance/check_schema.py` with
@@ -39,7 +42,7 @@ python3 conformance/adapter_verify.py all --host 127.0.0.1 --port 7777
 ```
 
 The bundled client exercises selected portable happy paths: readiness, control
-claim, restart, guarded action acceptance and rejection, pre-action poses, applied-state acknowledgements and fixed-seed gameplay checkpoints.
+claim, restart, guarded action acceptance, rejection and refresh, pre-action poses, applied-state acknowledgements and fixed-seed gameplay checkpoints.
 The `actions` check (also included in `all`) requires both optional capabilities
 `action_precondition` and `include_before`. For adapters without these extensions,
 run the other checks individually. The determinism check compares persistent state at piece boundaries. Exact timers, events and

@@ -1162,7 +1162,7 @@ fn automatic_top_out_flushes_even_with_initial_request_pending() {
     let hello = serde_json::to_string(&create_hello(1, "drain", "3.2.1")).unwrap();
     writeln!(socket, "{hello}").unwrap();
     let mut reader = std::io::BufReader::new(socket);
-    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.4.0");
+    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.5.0");
     // Advance gravity alone. Leave the hello request queued and suppress broadcasts.
     for _ in 0..50_000 {
         tui_tetris::runtime::advance(&mut session, &mut schedule, std::iter::empty(), &[], false);
@@ -1215,7 +1215,7 @@ fn live_budget_exit_flushes_five_lock_result_before_eof() {
     socket
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    let hello = serde_json::to_string(&create_hello(1, "budget", "3.4.0")).unwrap();
+    let hello = serde_json::to_string(&create_hello(1, "budget", "3.5.0")).unwrap();
     let command = serde_json::json!({
         "type":"command","seq":2,"ts":1,"mode":"action","actions":vec!["hardDrop";5]
     });
@@ -1287,7 +1287,7 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
     use serde_json::json;
     let (server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
     let (mut lines, mut writer) = support::connect(addr).await;
-    let mut hello = create_hello(1, "guards", "3.4.0");
+    let mut hello = create_hello(1, "guards", "3.5.0");
     hello.requested.stream_observations = false;
     support::write_json_line(&mut writer, &hello).await;
     let welcome = read_json_line(&mut lines).await;
@@ -1344,8 +1344,12 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
         assert_eq!(reply["seq"], seq);
         if seq == 2 || seq == 4 {
             assert_eq!(reply["code"], "precondition_failed");
-            assert!(reply.get("before").is_none());
+            assert_eq!(reply["decision_step"], session.logical_step());
+            for key in ["applied_step", "state_hash", "before"] {
+                assert!(reply.get(key).is_none());
+            }
         } else {
+            assert!(reply.get("decision_step").is_none());
             assert_eq!(reply["type"], "ack");
             if seq == 7 {
                 assert!(reply.get("before").is_none());
@@ -1361,5 +1365,63 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
     assert_eq!(replies[3]["before"], replies[4]["before"]);
     assert_eq!(replies[1]["state_hash"], replies[4]["state_hash"]);
     assert_eq!(session.game().piece_id(), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn rejected_guard_refresh_uses_the_decision_step_even_when_frames_coalesce() {
+    use serde_json::json;
+    let (server, addr, mut inbound, out) = spawn_server(support::server_config(), 8).await;
+    let (mut lines, mut writer) = support::connect(addr).await;
+    // 3.4 clients can keep using their existing guard shape.
+    support::write_json_line(&mut writer, &create_hello(1, "refresh", "3.4.0")).await;
+    assert_eq!(read_json_line(&mut lines).await["type"], "welcome");
+    let mut session = SessionRuntime::new(3);
+    let mut schedule = ObservationSchedule::new(session.snapshot(), 1);
+    let mut receive = async || {
+        tokio::time::timeout(Duration::from_secs(2), inbound.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    receive().await.reply_snapshot(&session, &mut schedule);
+    let old = read_json_line(&mut lines).await;
+    let mut batch = Vec::new();
+    for seq in 2..=3 {
+        let request = json!({"type":"command","seq":seq,"ts":0,"mode":"action","actions":["hardDrop"],
+            "precondition":{"episode_id":old["episode_id"],"active_id":old["active_id"]}});
+        support::write_json_line(&mut writer, &request).await;
+        batch.push(receive().await);
+    }
+    let (_, skipped) =
+        tui_tetris::runtime::advance(&mut session, &mut schedule, batch.into_iter(), &[], true);
+    assert!(skipped.is_some());
+    let ack = read_json_line(&mut lines).await;
+    let rejection = read_json_line(&mut lines).await;
+    assert_eq!(ack["seq"], 2);
+    assert_eq!(rejection["seq"], 3);
+    assert_eq!(rejection["code"], "precondition_failed");
+    let decision = rejection["decision_step"].as_u64().unwrap();
+    assert_eq!(decision, session.logical_step());
+    assert_eq!(ack["applied_step"], decision);
+    assert!(old["logical_step"].as_u64().unwrap() < decision);
+    // Discard the exact-step broadcast. Wait for normal 1 Hz cadence.
+    for _ in 0..64 {
+        let (_, next) = tui_tetris::runtime::advance(
+            &mut session,
+            &mut schedule,
+            std::iter::empty(),
+            &[],
+            true,
+        );
+        if let Some(frame) = next {
+            out.send(frame).unwrap();
+            break;
+        }
+    }
+    let fresh = read_json_line(&mut lines).await;
+    assert!(fresh["logical_step"].as_u64().unwrap() > decision);
+    assert_ne!(fresh["active_id"], old["active_id"]);
+    assert_eq!(fresh["piece_id"], 2);
     server.abort();
 }

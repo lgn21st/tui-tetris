@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Tetris AI Adapter Protocol 3.4.0",
+  "$comment": "Validate integer tokens on raw JSON before schema validation. See SPEC section 2 and conformance/integer-frames.tsv.",
+  "title": "Tetris AI Adapter Protocol 3.5.0",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -435,6 +436,7 @@
       ]
     },
     "ack": {
+      "not": { "required": ["decision_step"] },
       "dependencies": {
         "applied_step": ["state_hash"],
         "before": ["applied_step", "state_hash"],
@@ -455,7 +457,12 @@
     },
     "error": {
       "type": "object",
-      "not": { "required": ["before"] },
+      "not": { "anyOf": [
+        { "required": ["before"] }, { "required": ["applied_step"] }, { "required": ["state_hash"] }
+      ] },
+      "if": { "properties": { "code": { "const": "precondition_failed" } } },
+      "then": { "required": ["decision_step"] },
+      "else": { "not": { "required": ["decision_step"] } },
       "properties": {
         "type": { "const": "error" },
         "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
@@ -476,6 +483,7 @@
           ]
         },
         "message": { "type": "string" },
+        "decision_step": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "retry_after_ms": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 }
       },
       "required": ["type", "seq", "ts", "code", "message"]

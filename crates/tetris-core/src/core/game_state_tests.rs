@@ -2054,3 +2054,43 @@ fn test_multiple_locks_in_one_action_batch_keep_ordered_events() {
     assert_eq!(events.len(), 2);
     assert!(events.iter().all(|event| event.locked));
 }
+
+#[test]
+fn same_kind_swap_and_successive_spawns_never_reuse_an_identity() {
+    let mut game = GameState::new(3);
+    game.start();
+    game.hold = Some(game.active.unwrap().kind);
+    let pose = game.active;
+    let first = game.active_id;
+    let piece = game.piece_id;
+    assert!(game.apply_action(GameAction::Hold));
+    assert_eq!(game.active, pose);
+    assert_eq!(game.piece_id, piece);
+    assert_eq!(game.active_id, first + 1);
+    for offset in 2..=6 {
+        game.apply_action(GameAction::HardDrop);
+        assert_eq!(game.active_id, first + offset);
+    }
+}
+
+#[test]
+fn wrapped_identity_cannot_authorize_a_cached_guard() {
+    let mut game = GameState::new(3);
+    game.start();
+    assert!(game.identity_is_unique());
+    game.active_id = u32::MAX.into();
+    game.apply_action(GameAction::Hold);
+    assert_eq!(game.active_id(), 0);
+    assert!(!game.identity_is_unique());
+    game.apply_action(GameAction::HardDrop);
+    assert_eq!(game.active_id(), 1);
+    assert!(!game.identity_is_unique());
+    game.restart_with_seed(3);
+    assert!(game.identity_is_unique());
+    game.episode_id = u32::MAX.into();
+    game.restart_with_seed(3);
+    assert_eq!((game.episode_id(), game.active_id()), (0, 1));
+    assert!(!game.identity_is_unique());
+    game.restart_with_seed(3);
+    assert!(!game.identity_is_unique());
+}

@@ -124,6 +124,11 @@ The observe client keeps a single replaceable frame. Its three notification slot
 cover one welcome, one pending frame and one end or error. Dropping the observer
 shuts down the socket and joins its reader, including failed handshakes.
 
+Core retains high bits for both identity counters and projects the low
+32 bits into snapshots. Session rejects ambiguous guards before dispatch.
+The adapter attaches the completed transition number to guard failures.
+Observation scheduling and replay inputs do not depend on error delivery.
+
 ## State Hashing
 
 Adapter `state_hash` uses canonical field-by-field FNV-1a encoding with explicit

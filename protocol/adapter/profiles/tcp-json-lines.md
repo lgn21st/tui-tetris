@@ -1,12 +1,13 @@
 # TCP JSON-Lines Profile 1
 
-This profile binds Tetris AI Adapter Protocol 3.4.0 to a localhost TCP stream.
+This profile binds Tetris AI Adapter Protocol 3.5.0 to a localhost TCP stream.
 The protocol specification remains authoritative for message and lifecycle
 semantics.
 
 ## Endpoint and framing
 
 - Default address: `127.0.0.1:7777`.
+- Check integer spelling on the original frame per SPEC §2 before converting numbers.
 - Each frame MUST be one UTF-8 JSON object followed by `\n`.
 - EOF does not terminate a frame. A receiver MUST discard any unfinished
   frame on disconnect, even if its contents would parse as JSON.

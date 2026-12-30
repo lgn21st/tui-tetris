@@ -67,13 +67,13 @@ pub struct GameState {
     next_queue: [PieceKind; 5],
     piece_queue: PieceQueue,
     /// Monotonic episode id (increments on restart).
-    episode_id: u32,
+    episode_id: u64,
     /// Monotonic id for spawned pieces (increments only on successful spawn).
     ///
     /// This is the value exported to the adapter protocol as `piece_id`.
     piece_id: u32,
     /// Monotonic id for the active piece instance (increments on spawn and hold swaps).
-    active_id: u32,
+    active_id: u64,
     /// Step counter within the current active piece (increments once per fixed tick).
     step_in_piece: u32,
     /// Ordered lock/line-clear events for the current transition (consumed by session).
@@ -167,7 +167,7 @@ impl GameState {
     }
 
     pub fn episode_id(&self) -> u32 {
-        self.episode_id
+        self.episode_id as u32
     }
 
     pub fn piece_id(&self) -> u32 {
@@ -175,7 +175,12 @@ impl GameState {
     }
 
     pub fn active_id(&self) -> u32 {
-        self.active_id
+        self.active_id as u32
+    }
+
+    /// Keep the high bits internally so reused public IDs cannot authorize stale input.
+    pub fn identity_is_unique(&self) -> bool {
+        self.episode_id <= u64::from(u32::MAX) && self.active_id <= u64::from(u32::MAX)
     }
 
     pub fn step_in_piece(&self) -> u32 {
@@ -243,10 +248,10 @@ impl GameState {
         out.can_hold = self.can_hold;
         out.paused = self.paused;
         out.game_over = self.game_over;
-        out.episode_id = self.episode_id;
+        out.episode_id = self.episode_id();
         out.seed = self.piece_queue.seed();
         out.piece_id = self.piece_id;
-        out.active_id = self.active_id;
+        out.active_id = self.active_id();
         out.step_in_piece = self.step_in_piece;
         out.score = self.score;
         out.level = self.level;
@@ -293,7 +298,7 @@ impl GameState {
 
         // Update piece id and step counter.
         self.piece_id = self.piece_id.wrapping_add(1);
-        self.active_id = self.active_id.wrapping_add(1);
+        self.active_id = self.active_id.saturating_add(1);
         self.step_in_piece = 0;
         self.can_hold = true;
         self.lock_timer_ms = 0;
@@ -464,7 +469,7 @@ impl GameState {
                 self.hold = Some(current_kind);
 
                 // Active piece changed.
-                self.active_id = self.active_id.wrapping_add(1);
+                self.active_id = self.active_id.saturating_add(1);
                 self.step_in_piece = 0;
 
                 // Check if spawn is valid
@@ -840,7 +845,7 @@ impl GameState {
     /// This is used by the adapter protocol (`command(action restart)` with `restart.seed`)
     /// to guarantee determinism for training/evaluation.
     pub fn restart_with_seed(&mut self, seed: u32) -> bool {
-        let next_episode = self.episode_id.wrapping_add(1);
+        let next_episode = self.episode_id.saturating_add(1);
         *self = Self::new(seed);
         self.episode_id = next_episode;
         self.start();

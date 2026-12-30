@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.4.0."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.5.0."""
 
 from __future__ import annotations
 
@@ -10,9 +10,29 @@ import socket
 import sys
 import time
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
-PROTOCOL_VERSION = "3.4.0"
+PROTOCOL_VERSION = "3.5.0"
+
+
+def load_frame(raw):
+    # Draft 7 accepts integral floats. Preserve non-integer tokens as Decimal
+    # so the integer checker cannot silently accept 3.0, 3e0 or negative zero.
+    return json.loads(raw, parse_float=Decimal,
+                      parse_int=lambda s: Decimal(s) if s == "-0" else int(s))
+
+
+def validate_reply_steps(message: dict[str, Any]) -> None:
+    kind = message.get("type")
+    rejected = kind == "error" and message.get("code") == "precondition_failed"
+    if rejected != ("decision_step" in message):
+        raise ValueError("decision_step belongs only on guard rejections and is required there")
+    if kind == "error" and {"before", "applied_step", "state_hash"} & message.keys():
+        raise ValueError("error carries successful application fields")
+    for key in ("seq", "ts", "correlation_seq", "logical_step", "applied_step", "decision_step"):
+        if key in message and (type(message[key]) is not int or not 0 <= message[key] <= 0xFFFFFFFFFFFFFFFF):
+            raise ValueError(f"invalid unsigned integer: {key}")
 
 
 class AdapterClient:
@@ -23,6 +43,7 @@ class AdapterClient:
         self.timeout = timeout
         self.last_seq = -1
         self.last_step = -1
+        self.latest = None
         self.expect_active_id = False
 
     def close(self) -> None:
@@ -39,9 +60,10 @@ class AdapterClient:
             raise RuntimeError("adapter closed the connection")
         if not line.endswith(b"\n") or len(line) > 65537:
             raise RuntimeError("incomplete or oversized frame")
-        message = json.loads(line.decode("utf-8"))
+        message = load_frame(line.decode("utf-8"))
         if not isinstance(message, dict):
             raise RuntimeError("adapter message is not a JSON object")
+        validate_reply_steps(message)
         if message.get("type") == "observation":
             validate_observation(message)
             if self.expect_active_id:
@@ -52,6 +74,7 @@ class AdapterClient:
                 raise RuntimeError("stale observation")
             self.last_seq = message["seq"]
             self.last_step = message["logical_step"]
+            self.latest = message
         return message
 
     def wait_for(self, predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
@@ -276,9 +299,16 @@ def verify_actions(args: argparse.Namespace) -> None:
             reply = client.read()
             if reply["type"] == "observation":
                 continue
-            if ("before" in reply or
-                    (reply["type"], reply["seq"], reply.get("code")) != ("error", 4, "precondition_failed")):
-                raise RuntimeError(f"stale action was not rejected: {reply}")
+            step = reply.get("decision_step")
+            if ((reply["type"], reply["seq"], reply.get("code")) != ("error", 4, "precondition_failed")
+                    or step < ack["applied_step"]):
+                raise RuntimeError(f"invalid stale-action rejection: {reply}")
+            # A sufficiently fresh snapshot may already have arrived.
+            fresh = client.latest
+            if fresh is None or fresh["logical_step"] < step:
+                fresh = client.wait_for(lambda m: m["type"] == "observation" and m["logical_step"] >= step)
+            if fresh["episode_id"] != current["episode_id"] or fresh["active_id"] == current["active_id"]:
+                raise RuntimeError(f"expected a replacement after hard drop: {fresh}")
             return
         raise TimeoutError("missing stale-action response")
     finally:

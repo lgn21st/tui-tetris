@@ -5,7 +5,7 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Protocol and transport
 
-- Protocol version: `3.4.0`.
+- Protocol version: `3.5.0`.
 - Welcome reports the combined rules and timing profile in `ruleset_id`
   (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
   of the protocol version when evaluating deterministic runs.
@@ -47,6 +47,16 @@ and returns `precondition_failed` without applying any action.
 The optional `before.active` describes the piece at command dispatch, including
 earlier commands in that step. A blocked move still receives a successful
 ack. The adapter hash excludes the active token and pre-action pose.
+
+Use `error.decision_step` as the minimum logical step for replanning after
+`precondition_failed`. The existing observation cadence continues. No extra
+snapshot is queued. A non-streaming client must establish a streaming baseline
+to observe the state. Invalid integer encodings fail before dispatch.
+
+The public IDs remain unsigned 32-bit counters. If `active_id` wraps, all
+guarded actions fail for the rest of the episode. An unguarded restart can
+establish a new episode. If `episode_id` wraps, a new session is required.
+Reconnecting to the same live game cannot restore identity uniqueness.
 
 ## Step identity and event limits
 

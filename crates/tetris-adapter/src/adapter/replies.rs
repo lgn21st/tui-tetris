@@ -64,11 +64,13 @@ impl PendingReplies {
                     responder.send_ack(ack);
                 }
                 Err(CommandError::PreconditionFailed) => {
-                    responder.send_error(create_error(
+                    let mut error = create_error(
                         seq,
                         ErrorCode::PreconditionFailed,
                         "action precondition failed",
-                    ));
+                    );
+                    error.decision_step = Some(session.logical_step());
+                    responder.send_error(error);
                 }
                 Err(CommandError::Place(error)) => {
                     responder.send_error(create_error(

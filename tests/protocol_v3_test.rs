@@ -19,7 +19,7 @@ fn event(lines: u32) -> TransitionEvent {
 
 #[test]
 fn v3_observation_exposes_logical_step_and_all_events() {
-    assert_eq!(PROTOCOL_VERSION, "3.4.0");
+    assert_eq!(PROTOCOL_VERSION, "3.5.0");
     let mut game = GameState::new(3);
     game.start();
     let observation = build_observation(8, 21, &game.snapshot(), &[event(1), event(2)]);
@@ -70,4 +70,28 @@ fn state_hash_requires_sixteen_lowercase_hex_digits() {
             "{hash}"
         );
     }
+}
+
+#[test]
+fn integer_wire_literals_are_checked_before_reserialization() {
+    for line in include_str!("../protocol/adapter/conformance/integer-frames.tsv").lines() {
+        let (expected, raw) = line.split_once('\t').unwrap();
+        assert_eq!(
+            tetris_adapter_protocol::protocol::parse_message(raw).is_ok(),
+            expected == "valid",
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn identical_state_hash_does_not_establish_active_identity() {
+    let mut game = GameState::new(3);
+    game.start();
+    let mut snapshot = game.snapshot();
+    let old = build_observation(1, 0, &snapshot, &[]);
+    snapshot.active_id += 1;
+    let replacement = build_observation(2, 1, &snapshot, &[]);
+    assert_eq!(old.state_hash, replacement.state_hash);
+    assert_ne!(old.active_id, replacement.active_id);
 }

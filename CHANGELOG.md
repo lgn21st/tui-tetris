@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.5.0 reports guard decision steps, checks integer wire
+  spelling and rejects ambiguous guarded actions after identity wrap.
+
 - Adapter Protocol 3.4.0 adds atomic action guards, optional pre-action poses
   and active instance IDs. TTR2 preserves guarded commands in new G records.
 

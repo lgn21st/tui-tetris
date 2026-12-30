@@ -1,5 +1,17 @@
 # Adapter Protocol Changelog
 
+## 3.5.0
+
+- Guard rejections now include `decision_step`. Replan using a full observation
+  at that step or later. Earlier servers may omit this field. No additional
+  requests, capabilities or guaranteed extra frames are required.
+- Encode integer fields as canonical decimal integers. Clients that emitted
+  integral floats, exponents or negative zero must update their encoder.
+  The reference server already rejected these spellings. The capture checker
+  now enforces the same rule before numeric normalization.
+- Require non-reuse of active IDs within an episode before wrap and prevent
+  stale authorization after wrap. State hashes do not prove identity.
+
 ## 3.4.0
 
 - Discover `action_precondition` and `include_before` in welcome capabilities.

@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.4.0
+# Tetris AI Adapter Protocol 3.5.0
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,7 +10,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.4.0` in welcome messages.
+- Implementations of this release report `3.5.0` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -25,6 +25,15 @@ Every message contains:
 - `type`: message type string.
 - `seq`: unsigned 64-bit sequence or correlation number.
 - `ts`: unsigned 64-bit Unix timestamp in milliseconds.
+
+Every integer field MUST use a JSON number token matching the entire
+pattern `0|-?[1-9][0-9]*` and satisfy its declared range. For example,
+`3` is valid, while `3.0`, `3e0`, `-0`, `true` and `"3"` are invalid.
+Validate the original token before coercion or reserialization. Preserve
+the full unsigned 64-bit range without floating-point conversion.
+Draft 7 integer validation alone cannot distinguish these numeric spellings.
+A malformed action guard with a valid envelope returns `invalid_command`.
+A well-formed guard that fails at dispatch returns `precondition_failed`.
 
 Names and enum values are case-sensitive. An envelope is a JSON object
 with an unambiguous top-level message type and sequence for routing.
@@ -79,7 +88,7 @@ downgrade a guarded request to an unguarded one.
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.4.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.5.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -179,8 +188,31 @@ actions and no guarantee of a particular resulting pose.
 
 ```json
 {"type":"ack","seq":9,"ts":1730000001416,"status":"ok","correlation_seq":9,"applied_step":43,"state_hash":"e1bca4d1b673b8c2","before":{"episode_id":3,"active_id":18,"active":{"kind":"t","x":4,"y":13,"rotation":"north"}}}
-{"type":"error","seq":10,"ts":1730000001432,"code":"precondition_failed","message":"action precondition failed"}
+{"type":"error","seq":10,"ts":1730000001432,"code":"precondition_failed","decision_step":44,"message":"action precondition failed"}
 ```
+
+#### Refresh after rejection
+
+Starting in 3.5, each `precondition_failed` error MUST carry the unsigned
+64-bit `decision_step` of the logical transition that evaluated the guard.
+Only this error carries that field. Errors MUST omit `applied_step`,
+`state_hash` and `before`. A rejection has no successful application step.
+Commands admitted earlier or later in this step, local inputs and the tick
+can all affect the completed snapshot.
+
+For a new decision use the latest full observation from this live session
+with `logical_step >= decision_step`, including a qualifying snapshot already
+received. Ignore older buffered frames. An exact-step observation and an
+extra targeted response are not required. At a new episode discard the
+previous plan. Re-evaluate the active instance, pose and playability even
+when the episode is unchanged. Never automatically retry the rejected group.
+
+A client needing this recovery path SHOULD subscribe at hello. A non-streaming
+connection receives no automatic refresh. On timeout or EOF stop waiting,
+discard stale decisions and obtain a fresh streaming baseline before resuming.
+Do not compare steps across sessions. With a pre-3.5 server a missing field
+provides no freshness bound. Obtain a new streaming handshake after rejection
+if a verified fresh baseline is required.
 
 ### 6.2 Place mode
 
@@ -243,7 +275,16 @@ Data invariants:
   on spawn or replacement, including a hold swap of identical kinds. Movement
   and rotation preserve it. When no active piece exists the token cannot
   authorize an action. Pair it with `episode_id`, never infer it from
-  `piece_id`. Discard cached identities on reconnect or counter wrap.
+  `piece_id`. An equal `state_hash` cannot substitute for the identity pair.
+- Within an episode a server MUST NOT reuse an active ID before wrap.
+  A sequence A → B → A for three distinct instances is invalid even if their
+  poses coincide. IDs need not be consecutive. Restart must change episode.
+- On counter exhaustion the server MUST prevent any reused pair from
+  authorizing a cached guard, even if observations skip the wrap. It may
+  end the session or reject guarded commands with `precondition_failed`
+  until an unambiguous identity scope is established. Clients MUST invalidate
+  cached decisions on restart, reconnect or detected wrap. Reconnecting
+  alone does not reset a continuing game's counters.
 - `ghost_y` and `hold` are optional.
 - `events` contains zero to four events emitted by the represented logical
   transition, in causal order. It is never null. Retention beyond four events
@@ -353,6 +394,13 @@ separately. Example traces for conformance tests:
 2. On an empty board with five successful hard drops in a single step,
    verify five locks from the simulation even though at most four events are
    visible. The ack and any snapshot of that step share its final hash.
+3. At step 64 accept a hard drop, then reject a second group targeting the
+   replaced instance. The ack has applied step 64 and the error has decision
+   step 64. Discard an observation of step 63. If 64 was coalesced, a full
+   snapshot of step 67 qualifies for replanning.
+4. Let gravity change only y. A stale height guard fails while the same
+   identity-only guard may pass. Swap held and active pieces of the same
+   kind and verify that the old identity fails even at the same pose.
 
 The bundled black-box client covers the portable happy paths. Implementations
 must add local tests for error paths, resource bounds, and process cleanup.

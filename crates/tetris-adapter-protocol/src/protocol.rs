@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.4.0";
+pub const PROTOCOL_VERSION: &str = "3.5.0";
 
 mod version;
 pub use version::is_compatible_protocol_version;
@@ -212,6 +212,8 @@ pub struct ErrorMessage {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_step: Option<u64>,
 }
 
 mod observation;
@@ -340,6 +342,7 @@ pub fn create_error(seq: u64, code: ErrorCode, message: &str) -> ErrorMessage {
         code,
         message: message.to_string(),
         retry_after_ms: None,
+        decision_step: None,
     }
 }
 
@@ -351,6 +354,7 @@ pub fn create_backpressure_error(seq: u64, message: &str, retry_after_ms: u64) -
         code: ErrorCode::Backpressure,
         message: message.to_string(),
         retry_after_ms: Some(retry_after_ms.max(1)),
+        decision_step: None,
     }
 }
 
@@ -369,7 +373,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.4.0");
+        assert_eq!(PROTOCOL_VERSION, "3.5.0");
     }
     use tetris_core::types::CoreLastEvent;
 

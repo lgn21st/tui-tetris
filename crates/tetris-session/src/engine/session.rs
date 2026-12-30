@@ -218,7 +218,9 @@ fn apply_game_command(game: &mut GameState, command: &GameCommand) -> CommandOut
                 active_id: game.active_id(),
                 active: game.active().map(Into::into),
             };
-            if precondition.is_some_and(|guard| !guard.matches(before)) {
+            if precondition
+                .is_some_and(|guard| !game.identity_is_unique() || !guard.matches(before))
+            {
                 return Err(CommandError::PreconditionFailed);
             }
             let mut restart_seed = *restart_seed;
