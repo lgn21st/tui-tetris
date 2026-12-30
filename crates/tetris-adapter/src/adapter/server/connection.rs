@@ -290,7 +290,7 @@ pub(super) async fn handle_client(
                 let result = state.broker.write().await.control(client_id, ctrl.action);
                 match result {
                     Ok(()) => {
-                        outbound.try_send_reliable(ClientOutbound::Ack(create_ack(seq, seq)));
+                        outbound.try_send_reliable(ClientOutbound::Ack(create_ack(seq)));
                     }
                     Err((code, message)) => send_client_error(&outbound, seq, code, message),
                 }

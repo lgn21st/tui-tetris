@@ -1622,17 +1622,33 @@ async fn rejected_payload_consumes_only_its_top_level_sequence() {
     hello.requested.stream_observations = false;
     support::write_json_line(&mut writer, &hello).await;
     assert_eq!(read_json_line(&mut lines).await["type"], "welcome");
-    for raw in [
-        r#"{"meta":{"seq":55},"type":"command","seq":2,"ts":0,"mode":"action","actions":["unknown"]}"#,
-        r#"{"type":"command","seq":2,"ts":0,"mode":"action","actions":[]}"#,
+    for (seq, raw) in [
+        (
+            2,
+            r#"{"meta":{"seq":55},"type":"command","seq":2,"ts":0,"mode":"action","actions":["unknown"]}"#,
+        ),
+        (
+            3,
+            r#"{"type":"command","seq":3,"ts":0,"mode":"action","actions":["hardDrop"],"precondition":{"episode_id":0,"active_id":1,"y":2,"\u0079":3}}"#,
+        ),
     ] {
-        writer
-            .write_all(format!("{raw}\n").as_bytes())
-            .await
-            .unwrap();
+        support::write_raw_line(&mut writer, raw).await;
         let error = read_json_line(&mut lines).await;
-        assert_eq!(error["seq"], 2);
+        assert_eq!(error["seq"], seq);
         assert_eq!(error["code"], "invalid_command");
+        assert!(error.get("decision_step").is_none() && error.get("reason").is_none());
+
+        // Claim would succeed with a fresh sequence and never enters the game queue.
+        support::write_json_line(
+            &mut writer,
+            &serde_json::json!({
+                "type":"control","seq":seq,"ts":0,"action":"claim"
+            }),
+        )
+        .await;
+        let retry = read_json_line(&mut lines).await;
+        assert_eq!(retry["seq"], seq);
+        assert_eq!(retry["code"], "invalid_command");
     }
     assert!(inbound.try_recv().is_err());
 }

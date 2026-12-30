@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.6.0";
+pub const PROTOCOL_VERSION: &str = "3.6.1";
 
 mod version;
 pub use version::is_compatible_protocol_version;
@@ -97,9 +97,9 @@ pub struct ServerCapabilities {
     pub action_y_range: bool,
     #[serde(default)]
     pub include_before: bool,
-    pub formats: [CapabilityFormat; 1],
+    pub formats: Vec<CapabilityFormat>,
     #[serde(rename = "command_modes")]
-    pub command_modes: [CapabilityCommandMode; 2],
+    pub command_modes: Vec<CapabilityCommandMode>,
 
     /// Feature flags (legacy): union of always-present and optional features.
     pub features: Vec<CapabilityFeature>,
@@ -115,23 +115,22 @@ pub struct ServerCapabilities {
 }
 
 impl ServerCapabilities {
-    pub fn has_consistent_features(&self) -> bool {
+    pub fn is_consistent(&self) -> bool {
+        if self.control_policy.promotion_order.is_empty()
+            || (self.action_y_range && !self.action_precondition)
+        {
+            return false;
+        }
         let members = || self.features_always.iter().chain(&self.features_optional);
         members().all(|f| self.features.contains(f))
             && self.features.iter().all(|f| members().any(|x| x == f))
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ControlPolicy {
     pub auto_promote_on_disconnect: bool,
-    pub promotion_order: ControlPromotionOrder,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ControlPromotionOrder {
-    #[serde(rename = "lowest_client_id")]
-    LowestClientId,
+    pub promotion_order: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -213,6 +212,9 @@ pub enum GuardReason {
     XMismatch,
     RotationMismatch,
     YMismatch,
+    /// A newer peer supplied a diagnostic unknown to this reader.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// Error message
@@ -264,6 +266,20 @@ pub fn create_welcome(
     role: AssignedRole,
     controller_id: Option<u64>,
 ) -> WelcomeMessage {
+    let features_always = vec![
+        CapabilityFeature::Next,
+        CapabilityFeature::NextQueue,
+        CapabilityFeature::CanHold,
+        CapabilityFeature::BoardId,
+        CapabilityFeature::Events,
+        CapabilityFeature::LogicalStep,
+        CapabilityFeature::StateHash,
+        CapabilityFeature::Score,
+        CapabilityFeature::Timers,
+        CapabilityFeature::Combo,
+        CapabilityFeature::BackToBack,
+    ];
+    let features_optional = vec![CapabilityFeature::Hold, CapabilityFeature::GhostY];
     WelcomeMessage {
         msg_type: WelcomeType::Welcome,
         seq,
@@ -278,75 +294,43 @@ pub fn create_welcome(
             action_precondition: true,
             action_y_range: true,
             include_before: true,
-            formats: [CapabilityFormat::Json],
-            command_modes: [CapabilityCommandMode::Action, CapabilityCommandMode::Place],
-            features: vec![
-                CapabilityFeature::Hold,
-                CapabilityFeature::Next,
-                CapabilityFeature::NextQueue,
-                CapabilityFeature::CanHold,
-                CapabilityFeature::GhostY,
-                CapabilityFeature::BoardId,
-                CapabilityFeature::Events,
-                CapabilityFeature::LogicalStep,
-                CapabilityFeature::StateHash,
-                CapabilityFeature::Score,
-                CapabilityFeature::Timers,
-                CapabilityFeature::Combo,
-                CapabilityFeature::BackToBack,
-            ],
-            features_always: vec![
-                CapabilityFeature::Next,
-                CapabilityFeature::NextQueue,
-                CapabilityFeature::CanHold,
-                CapabilityFeature::BoardId,
-                CapabilityFeature::Events,
-                CapabilityFeature::LogicalStep,
-                CapabilityFeature::StateHash,
-                CapabilityFeature::Score,
-                CapabilityFeature::Timers,
-                CapabilityFeature::Combo,
-                CapabilityFeature::BackToBack,
-            ],
-            features_optional: vec![CapabilityFeature::Hold, CapabilityFeature::GhostY],
+            formats: vec![CapabilityFormat::Json],
+            command_modes: vec![CapabilityCommandMode::Action, CapabilityCommandMode::Place],
+            features: features_always
+                .iter()
+                .chain(&features_optional)
+                .copied()
+                .collect(),
+            features_always,
+            features_optional,
             control_policy: ControlPolicy {
                 auto_promote_on_disconnect: true,
-                promotion_order: ControlPromotionOrder::LowestClientId,
+                promotion_order: "lowest_client_id".into(),
             },
         },
     }
 }
 
 /// Create an acknowledgment
-pub fn create_ack(seq: u64, correlation_seq: u64) -> AckMessage {
+pub fn create_ack(seq: u64) -> AckMessage {
     AckMessage {
         msg_type: AckType::Ack,
         before: None,
         seq,
         ts: current_timestamp_ms(),
         status: AckStatus::Ok,
-        correlation_seq,
+        correlation_seq: seq,
         applied_step: None,
         state_hash: None,
     }
 }
 
 /// Create an acknowledgment bound to the state produced by a game command.
-pub fn create_applied_ack(
-    seq: u64,
-    correlation_seq: u64,
-    applied_step: u64,
-    state_hash: StateHash,
-) -> AckMessage {
+pub fn create_applied_ack(seq: u64, applied_step: u64, state_hash: StateHash) -> AckMessage {
     AckMessage {
-        msg_type: AckType::Ack,
-        before: None,
-        seq,
-        ts: current_timestamp_ms(),
-        status: AckStatus::Ok,
-        correlation_seq,
         applied_step: Some(applied_step),
         state_hash: Some(state_hash),
+        ..create_ack(seq)
     }
 }
 
@@ -392,7 +376,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.6.0");
+        assert_eq!(PROTOCOL_VERSION, "3.6.1");
     }
     use tetris_core::types::CoreLastEvent;
 
@@ -464,7 +448,7 @@ mod tests {
         assert_eq!(welcome.game_id, "tui-tetris");
         assert_eq!(
             welcome.capabilities.control_policy.promotion_order,
-            ControlPromotionOrder::LowestClientId
+            "lowest_client_id"
         );
         assert!(
             welcome
@@ -517,7 +501,7 @@ mod tests {
 
     #[test]
     fn test_serde_roundtrip() {
-        let ack = create_ack(10, 5);
+        let ack = create_ack(10);
         let json = serde_json::to_string(&ack).unwrap();
         let parsed: AckMessage = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.seq, ack.seq);

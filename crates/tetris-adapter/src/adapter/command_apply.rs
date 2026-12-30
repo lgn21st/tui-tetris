@@ -47,12 +47,9 @@ pub(super) fn map_command(cmd: &CommandMessage) -> ClientCommand {
                     episode_id: p.episode_id,
                     active_id: p.active_id,
                     x: p.x,
-                    y: match p.y_range {
-                        Some(r) => {
-                            Some(HeightGuard::new(r.min, r.max).expect("validated height interval"))
-                        }
-                        None => p.y.map(HeightGuard::from),
-                    },
+                    y: p.height().map(|(min, max)| {
+                        HeightGuard::new(min, max).expect("decoder guarantees ordered bounds")
+                    }),
                     rotation: p.rotation.map(Into::into),
                 }),
                 restart_seed: restart.as_ref().map(|r| r.seed),

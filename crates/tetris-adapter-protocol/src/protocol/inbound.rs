@@ -186,30 +186,60 @@ struct CommandFields {
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ActionGuard {
-    pub episode_id: u32,
-    pub active_id: u32,
+struct GuardFields {
+    episode_id: u32,
+    active_id: u32,
     #[serde(default, deserialize_with = "present")]
-    pub x: Option<i8>,
+    x: Option<i8>,
     #[serde(default, deserialize_with = "present")]
-    pub y: Option<i8>,
+    y: Option<i8>,
     #[serde(default, deserialize_with = "optional_object")]
-    pub y_range: Option<HeightRange>,
+    y_range: Option<HeightRange>,
     #[serde(default, deserialize_with = "guard_rotation")]
-    pub rotation: Option<RotationLower>,
+    rotation: Option<RotationLower>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct HeightRange {
-    pub min: i8,
-    pub max: i8,
+struct HeightRange {
+    min: i8,
+    max: i8,
+}
+
+/// Exact rows and closed ranges have a single representation after decoding.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(try_from = "GuardFields")]
+pub struct ActionGuard {
+    pub episode_id: u32,
+    pub active_id: u32,
+    pub x: Option<i8>,
+    y: Option<(i8, i8)>,
+    pub rotation: Option<RotationLower>,
 }
 
 impl ActionGuard {
-    fn valid_height(self) -> bool {
-        self.y_range
-            .is_none_or(|r| self.y.is_none() && r.min <= r.max)
+    pub fn height(self) -> Option<(i8, i8)> {
+        self.y
+    }
+}
+
+impl TryFrom<GuardFields> for ActionGuard {
+    type Error = &'static str;
+
+    fn try_from(fields: GuardFields) -> Result<Self, Self::Error> {
+        let y = match (fields.y, fields.y_range) {
+            (None, None) => None,
+            (Some(y), None) => Some((y, y)),
+            (None, Some(r)) if r.min <= r.max => Some((r.min, r.max)),
+            _ => return Err("expected one ordered height interval"),
+        };
+        Ok(Self {
+            episode_id: fields.episode_id,
+            active_id: fields.active_id,
+            x: fields.x,
+            rotation: fields.rotation,
+            y,
+        })
     }
 }
 
@@ -413,8 +443,7 @@ pub fn parse_message(json: &str) -> Result<ParsedMessage, InvalidMessage> {
     if let Ok(f) = serde_json::from_str::<CommandFields>(json) {
         let command = match (f.mode, f.actions, f.restart, f.place) {
             (CommandMode::Action, Some(actions), restart, None)
-                if (restart.is_none() || actions.0.contains(&ActionName::Restart))
-                    && f.precondition.is_none_or(ActionGuard::valid_height) =>
+                if restart.is_none() || actions.0.contains(&ActionName::Restart) =>
             {
                 CommandMessage::Action {
                     actions,

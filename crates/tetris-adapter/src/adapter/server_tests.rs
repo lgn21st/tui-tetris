@@ -93,7 +93,7 @@ async fn invalid_host_returns_error_instead_of_panicking() {
 
 #[test]
 fn test_encode_json_into_buf_ack() {
-    let ack = create_ack(10, 10);
+    let ack = create_ack(10);
     let mut buf = Vec::new();
     assert!(crate::adapter::framing::encode_json_into_buf(
         &mut buf, &ack
@@ -241,7 +241,7 @@ async fn stalled_observers_share_one_deadline_with_a_healthy_writer() {
         let (socket, peer) = duplex(8);
         peers.push(peer);
         let (tx, reliable, obs, _stop) = client_outbound_channel(1);
-        assert!(tx.try_send_reliable(ClientOutbound::Ack(create_ack(2, 2))));
+        assert!(tx.try_send_reliable(ClientOutbound::Ack(create_ack(2))));
         let writer = tokio::spawn(run_client_writer(
             BufWriter::new(socket),
             reliable,

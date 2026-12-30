@@ -216,7 +216,7 @@ async fn stalled_write_has_a_deadline() {
     use tetris_adapter_protocol::protocol::create_ack;
     let (socket, _stalled) = tokio::io::duplex(1);
     let (sender, reliable, obs, _shutdown) = client_outbound_channel(1);
-    sender.try_send_reliable(ClientOutbound::Ack(create_ack(2, 2)));
+    sender.try_send_reliable(ClientOutbound::Ack(create_ack(2)));
     tokio::time::timeout(
         Duration::from_secs(7),
         run_client_writer(BufWriter::new(socket), reliable, obs, None),

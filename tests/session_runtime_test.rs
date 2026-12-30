@@ -365,3 +365,23 @@ fn inclusive_height_guards_and_rejections_round_trip_in_ttr2() {
     }
     assert!(HeightGuard::new(1, 0).is_none());
 }
+
+#[test]
+fn restart_seed_is_consumed_once_and_later_actions_choose_final_state() {
+    let mut session = SessionRuntime::new(3);
+    let group = |second| GameCommand::Actions {
+        actions: [GameAction::Restart, second].into_iter().collect(),
+        restart_seed: Some(42),
+        precondition: None,
+    };
+    let result = session.transition(&StepInput::default().with_remote(group(GameAction::Pause)));
+    assert!(result.command_outcomes[0].is_ok());
+    assert!(session.game().paused());
+    assert_eq!(session.snapshot().seed, 42);
+    let mut expected = SessionRuntime::new(42);
+    expected
+        .transition(&StepInput::default().with_remote(GameCommand::action(GameAction::Restart)));
+    session.transition(&StepInput::default().with_remote(group(GameAction::Restart)));
+    assert_eq!(session.snapshot().episode_id, 3);
+    assert_eq!(session.snapshot().seed, expected.snapshot().seed);
+}

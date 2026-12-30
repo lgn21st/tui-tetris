@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.6.1 accepts alternative server capabilities in observe,
+  clarifies restart and placement, and aligns wire validation and TCP checks.
+
 - Adapter Protocol 3.6.0 supports inclusive action height intervals and
   structured guard failures. TTR2 can replay interval guards.
 

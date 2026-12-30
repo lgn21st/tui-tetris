@@ -106,8 +106,8 @@ mod tests {
         let (outbound, mut reliable_rx, _observation_rx, mut shutdown_rx) =
             client_outbound_channel(1);
 
-        assert!(outbound.try_send_reliable(ClientOutbound::Ack(create_ack(1, 1))));
-        assert!(!outbound.try_send_reliable(ClientOutbound::Ack(create_ack(2, 2))));
+        assert!(outbound.try_send_reliable(ClientOutbound::Ack(create_ack(1))));
+        assert!(!outbound.try_send_reliable(ClientOutbound::Ack(create_ack(2))));
         assert!(*shutdown_rx.borrow_and_update());
 
         let ClientOutbound::Ack(ack) = reliable_rx.try_recv().unwrap() else {

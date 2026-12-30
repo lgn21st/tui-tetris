@@ -407,9 +407,9 @@ fn parse_server_line(line: &str) -> Option<ObserveEvent> {
                 AssignedRole, WelcomeMessage, is_compatible_protocol_version,
             };
             if value.get("controller_id").is_some()
-                && let Ok(w) = serde_json::from_value::<WelcomeMessage>(value)
+                && let Ok(w) = serde_json::from_str::<WelcomeMessage>(line)
                 && w.seq == 1
-                && w.capabilities.has_consistent_features()
+                && w.capabilities.is_consistent()
                 && w.role == AssignedRole::Observer
                 && w.controller_id != Some(w.client_id)
                 && !w.ruleset_id.is_empty()
@@ -707,6 +707,23 @@ mod lifecycle {
     }
 
     #[test]
+    fn observer_negotiates_portable_welcomes_over_tcp() {
+        for line in include_str!("../protocol/adapter/conformance/welcomes.jsonl").lines() {
+            let case: serde_json::Value = serde_json::from_str(line).unwrap();
+            let (listener, config) = pair();
+            let rx = connect_observer(&config).unwrap();
+            let mut peer = listener.accept().unwrap().0;
+            writeln!(peer, "{}", case["message"]).unwrap();
+            let received = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            match received {
+                ObserveEvent::Welcome => assert_eq!(case["valid"], true, "{line}"),
+                ObserveEvent::Error(_) => assert_eq!(case["valid"], false, "{line}"),
+                _ => panic!("expected a handshake result for {line}"),
+            }
+        }
+    }
+
+    #[test]
     fn accepts_maximum_payload_before_newline() {
         let (listener, config) = pair();
         let rx = connect_observer(&config).unwrap();
@@ -786,6 +803,7 @@ fn invalid_welcome_is_rejected() {
     for raw in [
         r#"{"type":"welcome"}"#.to_string(),
         test_welcome().replace(PROTOCOL_VERSION, "4.0.0"),
+        test_welcome().replace("\"seq\":1,", r#""seq":1,"s\u0065q":1,"#),
     ] {
         assert!(matches!(
             parse_server_line(&raw),

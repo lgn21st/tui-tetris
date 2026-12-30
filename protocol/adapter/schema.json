@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "Validate integer tokens on raw JSON before schema validation. See SPEC section 2 and conformance/integer-frames.tsv.",
-  "title": "Tetris AI Adapter Protocol 3.6.0",
+  "title": "Tetris AI Adapter Protocol 3.6.1",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -122,8 +122,8 @@
     "board": {
       "type": "object",
       "properties": {
-        "width": { "const": 10 },
-        "height": { "const": 20 },
+        "width": { "type": "integer", "const": 10 },
+        "height": { "type": "integer", "const": 20 },
         "cells": {
           "type": "array",
           "minItems": 20,
@@ -216,7 +216,7 @@
       "type": "object",
       "properties": {
         "type": { "const": "hello" },
-        "seq": { "const": 1 },
+        "seq": { "type": "integer", "const": 1 },
         "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "client": {
           "type": "object",
@@ -263,7 +263,7 @@
       "type": "object",
       "properties": {
         "type": { "const": "welcome" },
-        "seq": { "const": 1 },
+        "seq": { "type": "integer", "const": 1 },
         "ts": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "protocol_version": {
           "type": "string",

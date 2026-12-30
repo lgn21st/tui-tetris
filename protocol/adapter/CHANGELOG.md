@@ -1,5 +1,13 @@
 # Adapter Protocol Changelog
 
+## 3.6.1
+
+- Clarify compatible mode sets, promotion policies, ACK correlation,
+  seeded restart groups, final snapshots and placement reachability.
+- Check integer constants, duplicate JSON fields and cross-field invariants.
+  Add portable welcome vectors. Count actual drops in determinism checks.
+- Keep wire fields, error codes and capability flags unchanged.
+
 ## 3.6.0
 
 - Check `welcome.capabilities.action_y_range` before using the optional

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.6.0."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.6.1."""
 
 from __future__ import annotations
 
@@ -13,13 +13,27 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-PROTOCOL_VERSION = "3.6.0"
+PROTOCOL_VERSION = "3.6.1"
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON member: {key}")
+        result[key] = value
+    return result
+
+
+def invalid_constant(token):
+    raise ValueError(f"invalid JSON constant: {token}")
 
 
 def load_frame(raw):
     # Draft 7 accepts integral floats. Preserve non-integer tokens as Decimal
     # so the integer checker cannot silently accept 3.0, 3e0 or negative zero.
-    return json.loads(raw, parse_float=Decimal,
+    return json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid_constant,
+                      parse_float=Decimal,
                       parse_int=lambda s: Decimal(s) if s == "-0" else int(s))
 
 
@@ -30,7 +44,9 @@ GUARD_REASONS = (
 
 
 def validate_reply(message: dict[str, Any]) -> None:
-    kind = message.get("type")
+    if not {"type", "seq", "ts"} <= message.keys():
+        raise ValueError("incomplete reply envelope")
+    kind = message["type"]
     if kind == "welcome":
         caps = message.get("capabilities")
         if not isinstance(caps, dict):
@@ -40,6 +56,31 @@ def validate_reply(message: dict[str, Any]) -> None:
                 raise ValueError(f"invalid capability: {flag}")
         if caps.get("action_y_range") and not caps.get("action_precondition"):
             raise ValueError("action_y_range requires action_precondition")
+        modes = caps.get("command_modes")
+        if not isinstance(modes, list) or any(mode not in ("action", "place") for mode in modes):
+            raise ValueError("invalid command modes")
+        policy = caps.get("control_policy")
+        order = policy.get("promotion_order") if isinstance(policy, dict) else None
+        if not isinstance(order, str) or not order:
+            raise ValueError("missing promotion order")
+        for key in ("features", "features_always", "features_optional"):
+            if not isinstance(caps.get(key), list) or not all(isinstance(f, str) for f in caps[key]):
+                raise ValueError(f"invalid capability list: {key}")
+        if set(caps["features"]) != set(caps["features_always"]).union(caps["features_optional"]):
+            raise ValueError("inconsistent feature union")
+    if kind == "ack":
+        if message.get("status") != "ok" or message.get("seq") != message.get("correlation_seq"):
+            raise ValueError("invalid ack status or correlation")
+        if ("state_hash" in message) != ("applied_step" in message):
+            raise ValueError("applied_step and state_hash must occur together")
+        if "before" in message and "applied_step" not in message:
+            raise ValueError("control ack cannot carry before")
+    if kind in ("ack", "observation") and "state_hash" in message:
+        digest = message["state_hash"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{16}", digest):
+            raise ValueError("invalid state hash")
+    if kind == "observation":
+        validate_observation(message)
     rejected = kind == "error" and message.get("code") == "precondition_failed"
     if rejected != ("reason" in message) or (rejected and message["reason"] not in GUARD_REASONS):
         raise ValueError("invalid or missing guard reason")
@@ -62,12 +103,15 @@ class AdapterClient:
         self.last_step = -1
         self.latest = None
         self.expect_active_id = False
+        self.command_modes: list[str] = []
 
     def close(self) -> None:
         self.reader.close()
         self.sock.close()
 
     def send(self, message: dict[str, Any]) -> None:
+        if message["type"] == "command" and message["mode"] not in self.command_modes:
+            raise RuntimeError(f"server does not advertise {message['mode']} mode")
         payload = json.dumps(message, separators=(",", ":")) + "\n"
         self.sock.sendall(payload.encode("utf-8"))
 
@@ -82,7 +126,6 @@ class AdapterClient:
             raise RuntimeError("adapter message is not a JSON object")
         validate_reply(message)
         if message.get("type") == "observation":
-            validate_observation(message)
             if self.expect_active_id:
                 token = message.get("active_id")
                 if type(token) is not int or not 0 <= token <= 0xFFFFFFFF:
@@ -127,6 +170,7 @@ class AdapterClient:
         if not isinstance(ruleset_id, str) or not ruleset_id:
             raise RuntimeError(f"welcome is missing a non-empty ruleset_id: {welcome}")
         caps = welcome["capabilities"]
+        self.command_modes = caps["command_modes"]
         self.expect_active_id = any(caps.get(key) is True for key in ("action_precondition", "include_before"))
         observation = None
         if stream:
@@ -163,13 +207,12 @@ def validate_observation(message: dict[str, Any]) -> None:
         raise RuntimeError(f"observation missing fields: {missing}")
     if message["playable"] and (message["paused"] or message["game_over"] or not isinstance(message.get("active"), dict)):
         raise RuntimeError("inconsistent playable observation")
-    if not re.fullmatch("[0-9a-f]{16}", str(message["state_hash"])):
-        raise RuntimeError("invalid state hash")
     board = message["board"]
     if not isinstance(board, dict):
         raise RuntimeError("observation board is not an object")
     cells = board.get("cells")
-    if board.get("width") != 10 or board.get("height") != 20:
+    if (type(board.get("width")) is not int or type(board.get("height")) is not int
+            or board["width"] != 10 or board["height"] != 20):
         raise RuntimeError("observation board dimensions are not 10x20")
     if not isinstance(cells, list) or len(cells) != 20 or any(not isinstance(row, list) or len(row) != 10 for row in cells):
         raise RuntimeError("observation cells are not a 20x10 matrix")
@@ -190,7 +233,6 @@ def verify_ready(args: argparse.Namespace) -> None:
         if welcome.get("role") != "observer":
             raise RuntimeError(f"observer role was not preserved: {welcome}")
         assert observation is not None
-        validate_observation(observation)
     finally:
         client.close()
 
@@ -203,7 +245,7 @@ def verify_claim(args: argparse.Namespace) -> None:
             raise RuntimeError(f"controller was not assigned: {welcome}")
         client.send({"type": "control", "seq": 2, "ts": now_ms(), "action": "claim"})
         ack = client.wait_for(lambda message: message.get("type") == "ack" and message.get("seq") == 2)
-        if ack.get("correlation_seq") != 2 or {"state_hash", "applied_step"} & ack.keys():
+        if "applied_step" in ack:
             raise RuntimeError("invalid control ack")
     finally:
         client.close()
@@ -220,10 +262,7 @@ def apply_and_observe(client: AdapterClient, request: dict[str, Any],
         if message.get("type") == "error":
             raise RuntimeError(f"command failed: {message}")
         if message.get("type") == "ack":
-            if (message.get("seq") != request["seq"] or message.get("status") != "ok"
-                    or message.get("correlation_seq") != request["seq"]
-                    or type(message.get("applied_step")) is not int
-                    or not re.fullmatch("[0-9a-f]{16}", str(message.get("state_hash")))):
+            if message.get("seq") != request["seq"] or "applied_step" not in message:
                 raise RuntimeError(f"invalid command ack: {message}")
             ack = message
         if message.get("type") == "observation" and matches(message):
@@ -258,7 +297,7 @@ def collect_signature(args: argparse.Namespace, seed: int, pieces: int) -> list[
         assert baseline is not None
         current = restart_episode(client, baseline, seed)
         signature = [checkpoint(current)]
-        for seq in range(3, pieces + 2):
+        for seq in range(3, pieces + 3):
             if current["game_over"]:
                 break
             episode, piece = current["episode_id"], current["piece_id"]
@@ -277,7 +316,7 @@ def verify_restart(args: argparse.Namespace) -> None:
     try:
         _, baseline = client.hello(role="controller", stream=True)
         assert baseline is not None
-        validate_observation(restart_episode(client, baseline, args.seed))
+        restart_episode(client, baseline, args.seed)
     finally:
         client.close()
 
@@ -320,10 +359,8 @@ def verify_actions(args: argparse.Namespace) -> None:
         client.send(dict(command(3, ["hardDrop"]), precondition=guard, include_before=True))
         ack = client.wait_for(lambda m: m["type"] == "ack" and m["seq"] == 3)
         before = ack["before"]
-        if (ack["correlation_seq"] != 3 or not isinstance(before["active"], dict)
+        if (not isinstance(before["active"], dict)
                 or not {"x", "y", "rotation", "kind"} <= before["active"].keys()
-                or not isinstance(ack.get("applied_step"), int)
-                or not re.fullmatch("[0-9a-f]{16}", str(ack.get("state_hash")))
                 or any(before[key] != value for key, value in identity.items())):
             raise RuntimeError(f"wrong pre-action identity: {ack}")
         client.send(dict(command(4, ["hardDrop"]), precondition=identity))
@@ -359,8 +396,10 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=7777)
     parser.add_argument("--timeout", type=float, default=2.0)
     parser.add_argument("--seed", type=int, default=123)
-    parser.add_argument("--pieces", type=int, default=8)
+    parser.add_argument("--pieces", type=int, default=8, help="hard drops per run, stopping at game over")
     args = parser.parse_args()
+    if args.pieces < 1:
+        parser.error("--pieces must be positive")
 
     try:
         selected = CHECKS.items() if args.check == "all" else [(args.check, CHECKS[args.check])]

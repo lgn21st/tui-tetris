@@ -14,6 +14,11 @@ from adapter_verify import GUARD_REASONS, load_frame, validate_reply
 def valid_frame(message):
     if not validator.is_valid(message):
         return False
+    if message["type"] in ("welcome", "observation", "ack", "error"):
+        try:
+            validate_reply(message)
+        except (ValueError, RuntimeError):
+            return False
     # Draft 7 cannot compare two sibling fields.
     if message["type"] == "command" and message["mode"] == "action":
         interval = message.get("precondition", {}).get("y_range")
@@ -38,19 +43,25 @@ Draft7Validator.check_schema(schema)
 validator = Draft7Validator(schema)
 for line in (root / "conformance/integer-frames.tsv").read_text().splitlines():
     expected, raw = line.split("\t", 1)
-    if valid_frame(load_frame(raw)) != (expected == "valid"):
+    try:
+        accepted = valid_frame(load_frame(raw))
+    except ValueError:
+        accepted = False
+    if accepted != (expected == "valid"):
         raise ValueError(f"integer wire mismatch: {raw}")
-for line in (root / "conformance/commands.jsonl").read_text().splitlines():
-    case = load_frame(line)
-    if valid_frame(case["message"]) != case["valid"]:
-        raise ValueError(f"command contract mismatch: {line}")
+for name in ("commands.jsonl", "welcomes.jsonl"):
+    for line in (root / "conformance" / name).read_text().splitlines():
+        case = load_frame(line)
+        if valid_frame(case["message"]) != case["valid"]:
+            raise ValueError(f"contract mismatch: {line}")
 for line in (root / "SPEC.md").read_text().splitlines():
     if line.startswith("{"):
         message = load_frame(line)
         if not valid_frame(message):
             raise ValueError(f"invalid example: {message}")
-        validate_reply(message)
         if message["type"] == "welcome":
+            if valid_frame({**message, "seq": load_frame("1.0")}):
+                raise ValueError("non-integer welcome sequence accepted")
             caps = message["capabilities"]
             legacy = {k: v for k, v in caps.items() if k != "action_y_range"}
             for flags in (legacy, {**legacy, "action_y_range": False}):
@@ -61,6 +72,12 @@ for line in (root / "SPEC.md").read_text().splitlines():
                               {"action_y_range": True, "action_precondition": False}):
                 require_invalid_reply({**message, "capabilities": {**caps, **overrides}})
         if message["type"] == "ack":
+            if valid_frame({**message, "correlation_seq": message["seq"] + 1}):
+                raise ValueError("mismatched ACK correlation accepted")
+            require_invalid_reply({k: v for k, v in message.items() if k not in ("seq", "correlation_seq")})
+            require_invalid_reply({k: v for k, v in message.items() if k != "ts"})
+            require_invalid_reply({**message, "state_hash": 1234567890123456})
+            require_invalid_reply({k: v for k, v in message.items() if k != "applied_step"})
             require_invalid_reply({**message, "decision_step": 1})
             require_invalid_reply({**message, "reason": "y_mismatch"})
         if message.get("code") == "precondition_failed":
@@ -91,6 +108,12 @@ for line in (root / "SPEC.md").read_text().splitlines():
             if validator.is_valid({**message, "before": pose}):
                 raise ValueError("error accepted with before")
         if message["type"] == "observation" and message["playable"]:
+            for key in ("width", "height"):
+                board = message["board"]
+                if valid_frame({**message, "board": {**board, key: load_frame(f"{board[key]}.0")}}):
+                    raise ValueError(f"non-integer {key} accepted")
+            if valid_frame({**message, "next": "i" if message["next"] != "i" else "o"}):
+                raise ValueError("mismatched next piece accepted")
             for flag in ("paused", "game_over"):
                 invalid = {**message, flag: True}
                 if validator.is_valid(invalid):

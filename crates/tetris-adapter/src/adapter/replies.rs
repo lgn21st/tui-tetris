@@ -53,7 +53,7 @@ impl PendingReplies {
                     let identity = hash.get_or_insert_with(|| {
                         observation_hash(session.snapshot(), &transition.events)
                     });
-                    let mut ack = create_applied_ack(seq, seq, session.logical_step(), *identity);
+                    let mut ack = create_applied_ack(seq, session.logical_step(), *identity);
                     if responder.include_before {
                         ack.before = before.map(|b| BeforeSnapshot {
                             episode_id: b.episode_id,

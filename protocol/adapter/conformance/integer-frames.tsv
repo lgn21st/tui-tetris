@@ -23,3 +23,13 @@ invalid	{"type":"command","seq":2,"ts":-1,"mode":"action","actions":[],"precondi
 invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":1.0,"max":3}}}
 invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":1e0,"max":3}}}
 invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":-0,"max":3}}}
+invalid	{"type":"hello","seq":1.0,"ts":1738291200000,"client":{"name":"tetris-ai","version":"0.1.0"},"protocol_version":"3.0.0","formats":["json"],"requested":{"stream_observations":true,"command_mode":"place","role":"auto"}}
+invalid	{"type":"hello","seq":1e0,"ts":1738291200000,"client":{"name":"tetris-ai","version":"0.1.0"},"protocol_version":"3.0.0","formats":["json"],"requested":{"stream_observations":true,"command_mode":"place","role":"auto"}}
+invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y":2,"y":3}}
+invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y":2,"\u0079":3}}
+invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":0,"min":1,"max":2}}}
+invalid	{"type":"control","seq":2,"seq":3,"ts":0,"action":"claim"}
+invalid	{"type":"control","seq":2,"ts":0,"ts":1,"action":"claim"}
+invalid	{"type":"control","seq":2,"ts":1e0,"action":"claim"}
+invalid	{"type":"control","seq":18446744073709551616,"ts":0,"action":"claim"}
+valid	{"type":"control","seq":18446744073709551615,"ts":0,"action":"claim"}

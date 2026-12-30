@@ -19,7 +19,7 @@ fn event(lines: u32) -> TransitionEvent {
 
 #[test]
 fn v3_observation_exposes_logical_step_and_all_events() {
-    assert_eq!(PROTOCOL_VERSION, "3.6.0");
+    assert_eq!(PROTOCOL_VERSION, "3.6.1");
     let mut game = GameState::new(3);
     game.start();
     let observation = build_observation(8, 21, &game.snapshot(), &[event(1), event(2)]);
@@ -33,11 +33,11 @@ fn v3_observation_exposes_logical_step_and_all_events() {
 
 #[test]
 fn applied_ack_correlates_command_with_authoritative_state() {
-    let ack = create_applied_ack(11, 7, 42, StateHash(0xabc));
+    let ack = create_applied_ack(11, 42, StateHash(0xabc));
     let json = serde_json::to_value(ack).unwrap();
 
     assert_eq!(json["seq"], 11);
-    assert_eq!(json["correlation_seq"], 7);
+    assert_eq!(json["correlation_seq"], 11);
     assert!(json.get("before").is_none());
     assert_eq!(json["applied_step"], 42);
     assert_eq!(json["state_hash"], "0000000000000abc");
@@ -94,4 +94,34 @@ fn identical_state_hash_does_not_establish_active_identity() {
     let replacement = build_observation(2, 1, &snapshot, &[]);
     assert_eq!(old.state_hash, replacement.state_hash);
     assert_ne!(old.active_id, replacement.active_id);
+}
+
+#[test]
+fn future_guard_reason_preserves_error_and_freshness_bound() {
+    use tetris_adapter_protocol::protocol::{ErrorCode, ErrorMessage, GuardReason};
+    let message: ErrorMessage = serde_json::from_str(r#"{"type":"error","seq":3,"ts":0,"message":"failed","code":"precondition_failed","decision_step":42,"reason":"future_mismatch"}"#).unwrap();
+    assert_eq!(message.code, ErrorCode::PreconditionFailed);
+    assert_eq!(message.decision_step, Some(42));
+    assert_eq!(message.reason, Some(GuardReason::Unknown));
+}
+
+#[test]
+fn guard_decoder_normalizes_equivalent_heights() {
+    use tetris_adapter_protocol::protocol::{CommandMessage, ParsedMessage, parse_message};
+    let decode = |height: &str| {
+        let raw = r#"{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":1,"active_id":2,HEIGHT}}"#.replace("HEIGHT",height);
+        let ParsedMessage::Command {
+            command:
+                CommandMessage::Action {
+                    precondition: Some(guard),
+                    ..
+                },
+            ..
+        } = parse_message(&raw).unwrap()
+        else {
+            panic!()
+        };
+        guard.height()
+    };
+    assert_eq!(decode(r#""y":4"#), decode(r#""y_range":{"min":4,"max":4}"#));
 }

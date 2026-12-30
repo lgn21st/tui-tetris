@@ -5,7 +5,7 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Protocol and transport
 
-- Protocol version: `3.6.0`.
+- Protocol version: `3.6.1`.
 - Welcome reports the combined rules and timing profile in `ruleset_id`
   (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
   of the protocol version when evaluating deterministic runs.
@@ -61,6 +61,19 @@ The public IDs remain unsigned 32-bit counters. If `active_id` wraps, all
 guarded actions fail for the rest of the episode. An unguarded restart can
 establish a new episode. If `episode_id` wraps, a new session is required.
 Reconnecting to the same live game cannot restore identity uniqueness.
+
+## Restart and placement
+
+A supplied seed applies to the first restart in its group. Further restarts
+use the current piece queue RNG state. Only the completed step is observed,
+so a later pause or top-out can supersede the playable restart state.
+
+Place works on a candidate game. After optional hold, try the shorter
+rotation direction first (clockwise on ties), then the other direction
+if rotation failed. From the first successful rotation, move horizontally
+to the requested origin and hard drop. A blocked shift fails the placement.
+There is no alternate path search after a successful rotation. Commit the
+candidate only on success.
 
 ## Step identity and event limits
 

@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.6.0
+# Tetris AI Adapter Protocol 3.6.1
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,13 +10,17 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.6.0` in welcome messages.
+- Implementations of this release report `3.6.1` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
 - A server MUST reject an incompatible major version with `protocol_mismatch`.
 - A server MUST reject malformed semantic versions.
 - Patch releases preserve message shapes and error-code compatibility.
+- A welcome reports the server release. General clients SHOULD accept
+  compatible 3.x peers and check the capabilities they need. A conformance
+  probe for a specific release can require an exact version. Unknown
+  diagnostic values MUST NOT turn a rejection into success.
 
 ## 2. Common message envelope
 
@@ -34,6 +38,13 @@ the full unsigned 64-bit range without floating-point conversion.
 Draft 7 integer validation alone cannot distinguish these numeric spellings.
 A malformed action guard with a valid envelope returns `invalid_command`.
 A well-formed guard that fails at dispatch returns `precondition_failed`.
+
+Senders MUST use unique member names within each JSON object, comparing
+names after JSON escape decoding. Receivers MUST reject duplicate protocol
+fields before using their values. Duplicate top-level `type` or `seq` makes
+routing ambiguous. A repeated guard field with a valid envelope returns
+`invalid_command` and consumes the sequence. A parser that silently keeps
+the last duplicate cannot enforce this contract on its decoded tree alone.
 
 Names and enum values are case-sensitive. An envelope is a JSON object
 with an unambiguous top-level message type and sequence for routing.
@@ -76,8 +87,12 @@ Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
   unchanged, so a client that pins expected gameplay behavior MUST compare
   `ruleset_id` and MUST NOT infer a compatible ruleset from a compatible
   `protocol_version`.
-- `capabilities.features` is the union of `features_always` and
-  `features_optional`.
+- `capabilities.features` is the legacy union of `features_always` and
+  `features_optional`. Compare as sets, independent of order.
+- `command_modes` lists supported modes. An action-only peer is valid.
+  Observers do not require either mode. A client MUST check support before
+  sending a command. `control_policy.promotion_order` is a non-empty
+  implementation-defined string. Clients MAY treat it as opaque.
 
 Optional booleans in `welcome.capabilities` advertise `action_precondition`,
 `action_y_range` and `include_before`. Absence means unsupported.
@@ -89,7 +104,7 @@ downgrade a guarded request to an unguarded one.
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.1","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -102,7 +117,8 @@ Example:
 - Duplicate or decreasing sequences return `invalid_command` and MUST NOT be
   enqueued or applied.
 - Ack and error `seq` echo the triggering client sequence when available.
-- Every ack includes `correlation_seq`. A game-command ack also includes
+- Every ack includes `correlation_seq` equal to its `seq`. Both echo the
+  request sequence. A game-command ack also includes
   `applied_step` and the `state_hash` of the authoritative result. Control ack
   messages omit those two game-state fields. Correlation identifies the request,
   not a distinct intermediate state. Match results to observations by step
@@ -153,7 +169,10 @@ from another mode, unknown top-level command fields or null placeholders.
 - Standard actions are moveLeft, moveRight, softDrop, hardDrop, rotateCw,
   rotateCcw, hold, pause, and restart.
 - If restart parameters are present, actions MUST contain `restart`.
-- `restart.seed` is an unsigned 32-bit integer.
+- `restart.seed` is an unsigned 32-bit integer. It applies to the first
+  restart in this group only. Each subsequent restart follows the ordinary
+  unseeded restart policy. Every restart starts a new episode. For a clean
+  seeded baseline, send restart alone and wait for a matching observation.
 
 A successful action ack confirms that the server processed the group in
 order. Individual inputs can be blocked or ignored, for example at a wall,
@@ -252,7 +271,13 @@ if a verified fresh baseline is required.
 ```
 
 - `place.x` is the tetromino origin, not necessarily the leftmost occupied cell.
-- Invalid or unreachable placements return `invalid_place`.
+- Apply the requested hold first. A successful placement reaches the
+  requested origin x and rotation, then hard drops and locks that piece.
+  Check the result at dispatch, before later commands and the tick.
+- Invalid or unreachable placements return `invalid_place`. Reachability
+  is relative to the implementation's documented movement policy. An
+  implementation need not search every legal path. For example, a target
+  requiring a shift before rotation can fail under a rotate-first policy.
 - Unavailable requested hold returns `hold_unavailable`.
 - Place application MUST be atomic. Failure leaves board, active piece,
   hold/queue state, timers, score, and lifecycle state unchanged.
@@ -341,8 +366,13 @@ Example:
 - Observers MAY receive playable snapshots without command authority.
 - Pause behavior and ignored gameplay actions MUST be deterministic.
 - Restart returns ack or a typed error.
-- A successful restart produces a fresh episode and playable observation within
-  a bounded implementation-defined interval; two seconds is recommended.
+- Restart initializes a playable episode. Later actions, other commands,
+  local input and the tick determine the final observable state. For example,
+  `["restart", "pause"]` can yield a successful ack and a paused snapshot.
+  No intermediate playable snapshot is required. Healthy streaming peers
+  MUST receive the new episode or a newer one within a bounded
+  implementation-defined interval (two seconds recommended). Expect a
+  playable snapshot only while the episode remains playable.
 - A supplied restart seed derives the implementation's complete gameplay RNG
   stream.
 - Equal implementation, ruleset, seed, initial state, and command sequence MUST
@@ -397,7 +427,7 @@ Required error codes:
 - `invalid_place`
 - `hold_unavailable`
 - `precondition_failed`
-- `snapshot_required`
+- `snapshot_required` (reserved for compatibility, no mandatory trigger)
 - `backpressure`
 
 ## 11. Conformance
@@ -415,6 +445,11 @@ Conformance requires evidence for:
 - bounded backpressure and slow-client isolation;
 - reconnect and closed-loop stability;
 - orderly shutdown with pending replies and a slow peer.
+
+Test action-only welcome, alternative promotion policies, duplicate members,
+noncanonical integer constants, matching ACK sequences, restart followed by
+pause, and two restarts sharing one seed parameter. Check the advertised
+placement policy and atomic rollback after hold and partial movement.
 
 Validate individual frames against the schema and test temporal behavior
 separately. Example traces for conformance tests:
