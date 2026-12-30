@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.5.0."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.6.0."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-PROTOCOL_VERSION = "3.5.0"
+PROTOCOL_VERSION = "3.6.0"
 
 
 def load_frame(raw):
@@ -23,9 +23,26 @@ def load_frame(raw):
                       parse_int=lambda s: Decimal(s) if s == "-0" else int(s))
 
 
-def validate_reply_steps(message: dict[str, Any]) -> None:
+GUARD_REASONS = (
+    "identity_exhausted", "episode_mismatch", "no_active", "active_id_mismatch",
+    "x_mismatch", "rotation_mismatch", "y_mismatch",
+)
+
+
+def validate_reply(message: dict[str, Any]) -> None:
     kind = message.get("type")
+    if kind == "welcome":
+        caps = message.get("capabilities")
+        if not isinstance(caps, dict):
+            raise ValueError("expected welcome capabilities")
+        for flag in ("action_precondition", "action_y_range", "include_before"):
+            if flag in caps and type(caps[flag]) is not bool:
+                raise ValueError(f"invalid capability: {flag}")
+        if caps.get("action_y_range") and not caps.get("action_precondition"):
+            raise ValueError("action_y_range requires action_precondition")
     rejected = kind == "error" and message.get("code") == "precondition_failed"
+    if rejected != ("reason" in message) or (rejected and message["reason"] not in GUARD_REASONS):
+        raise ValueError("invalid or missing guard reason")
     if rejected != ("decision_step" in message):
         raise ValueError("decision_step belongs only on guard rejections and is required there")
     if kind == "error" and {"before", "applied_step", "state_hash"} & message.keys():
@@ -63,7 +80,7 @@ class AdapterClient:
         message = load_frame(line.decode("utf-8"))
         if not isinstance(message, dict):
             raise RuntimeError("adapter message is not a JSON object")
-        validate_reply_steps(message)
+        validate_reply(message)
         if message.get("type") == "observation":
             validate_observation(message)
             if self.expect_active_id:
@@ -274,6 +291,19 @@ def verify_determinism(args: argparse.Namespace) -> None:
         raise RuntimeError(f"seeded gameplay differs at checkpoint {index}")
 
 
+def expect_rejection(client: AdapterClient, seq: int, reason: str, minimum_step: int) -> int:
+    deadline = time.monotonic() + client.timeout
+    while time.monotonic() < deadline:
+        reply = client.read()
+        if reply["type"] == "observation":
+            continue
+        if (reply["type"] != "error" or reply["seq"] != seq
+                or reply.get("reason") != reason or reply["decision_step"] < minimum_step):
+            raise RuntimeError(f"invalid guard rejection: {reply}")
+        return reply["decision_step"]
+    raise TimeoutError(f"missing rejection for command {seq}")
+
+
 def verify_actions(args: argparse.Namespace) -> None:
     client = AdapterClient(args.host, args.port, args.timeout)
     try:
@@ -284,7 +314,10 @@ def verify_actions(args: argparse.Namespace) -> None:
         assert baseline is not None
         current = restart_episode(client, baseline, args.seed)
         identity = {key: current[key] for key in ("episode_id", "active_id")}
-        client.send(dict(command(3, ["hardDrop"]), precondition=identity, include_before=True))
+        guard = identity.copy()
+        if caps.get("action_y_range") is True:
+            guard["y_range"] = {"min": current["active"]["y"], "max": 127}
+        client.send(dict(command(3, ["hardDrop"]), precondition=guard, include_before=True))
         ack = client.wait_for(lambda m: m["type"] == "ack" and m["seq"] == 3)
         before = ack["before"]
         if (ack["correlation_seq"] != 3 or not isinstance(before["active"], dict)
@@ -294,23 +327,18 @@ def verify_actions(args: argparse.Namespace) -> None:
                 or any(before[key] != value for key, value in identity.items())):
             raise RuntimeError(f"wrong pre-action identity: {ack}")
         client.send(dict(command(4, ["hardDrop"]), precondition=identity))
-        deadline = time.monotonic() + client.timeout
-        while time.monotonic() < deadline:
-            reply = client.read()
-            if reply["type"] == "observation":
-                continue
-            step = reply.get("decision_step")
-            if ((reply["type"], reply["seq"], reply.get("code")) != ("error", 4, "precondition_failed")
-                    or step < ack["applied_step"]):
-                raise RuntimeError(f"invalid stale-action rejection: {reply}")
-            # A sufficiently fresh snapshot may already have arrived.
-            fresh = client.latest
-            if fresh is None or fresh["logical_step"] < step:
-                fresh = client.wait_for(lambda m: m["type"] == "observation" and m["logical_step"] >= step)
-            if fresh["episode_id"] != current["episode_id"] or fresh["active_id"] == current["active_id"]:
-                raise RuntimeError(f"expected a replacement after hard drop: {fresh}")
-            return
-        raise TimeoutError("missing stale-action response")
+        step = expect_rejection(client, 4, "active_id_mismatch", ack["applied_step"])
+        # A sufficiently fresh snapshot may already have arrived.
+        fresh = client.latest
+        if fresh is None or fresh["logical_step"] < step:
+            fresh = client.wait_for(lambda m: m["type"] == "observation" and m["logical_step"] >= step)
+        if fresh["episode_id"] != current["episode_id"] or fresh["active_id"] == current["active_id"]:
+            raise RuntimeError(f"expected a replacement after hard drop: {fresh}")
+        if caps.get("action_y_range") is True:
+            new_guard = {key: fresh[key] for key in identity}
+            new_guard["y_range"] = {"min": -128, "max": -128}
+            client.send(dict(command(5, []), precondition=new_guard))
+            expect_rejection(client, 5, "y_mismatch", fresh["logical_step"])
     finally:
         client.close()
 

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "Validate integer tokens on raw JSON before schema validation. See SPEC section 2 and conformance/integer-frames.tsv.",
-  "title": "Tetris AI Adapter Protocol 3.5.0",
+  "title": "Tetris AI Adapter Protocol 3.6.0",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -14,6 +14,8 @@
   ],
   "definitions": {
     "capabilities": {
+      "if": { "required": ["action_y_range"], "properties": { "action_y_range": { "const": true } } },
+      "then": { "required": ["action_precondition"], "properties": { "action_precondition": { "const": true } } },
       "type": "object",
       "properties": {
         "formats": {
@@ -21,6 +23,7 @@
           "items": { "type": "string", "enum": ["json"] }
         },
         "action_precondition": { "type": "boolean" },
+        "action_y_range": { "type": "boolean" },
         "include_before": { "type": "boolean" },
         "command_modes": {
           "type": "array",
@@ -136,12 +139,23 @@
       "required": ["width", "height", "cells"]
     },
     "action_guard": {
+      "not": { "required": ["y", "y_range"] },
       "type": "object",
       "properties": {
         "episode_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "active_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "x": { "type": "integer", "minimum": -128, "maximum": 127 },
         "y": { "type": "integer", "minimum": -128, "maximum": 127 },
+        "y_range": {
+          "$comment": "Inclusive. Validate min <= max separately per SPEC 6.1.",
+          "type": "object",
+          "properties": {
+            "min": { "type": "integer", "minimum": -128, "maximum": 127 },
+            "max": { "type": "integer", "minimum": -128, "maximum": 127 }
+          },
+          "required": ["min", "max"],
+          "additionalProperties": false
+        },
         "rotation": { "$ref": "#/definitions/rotation" }
       },
       "required": ["episode_id", "active_id"],
@@ -436,7 +450,7 @@
       ]
     },
     "ack": {
-      "not": { "required": ["decision_step"] },
+      "not": { "anyOf": [{ "required": ["decision_step"] }, { "required": ["reason"] }] },
       "dependencies": {
         "applied_step": ["state_hash"],
         "before": ["applied_step", "state_hash"],
@@ -461,8 +475,8 @@
         { "required": ["before"] }, { "required": ["applied_step"] }, { "required": ["state_hash"] }
       ] },
       "if": { "properties": { "code": { "const": "precondition_failed" } } },
-      "then": { "required": ["decision_step"] },
-      "else": { "not": { "required": ["decision_step"] } },
+      "then": { "required": ["decision_step", "reason"] },
+      "else": { "not": { "anyOf": [{ "required": ["decision_step"] }, { "required": ["reason"] }] } },
       "properties": {
         "type": { "const": "error" },
         "seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
@@ -483,6 +497,10 @@
           ]
         },
         "message": { "type": "string" },
+        "reason": { "enum": [
+          "identity_exhausted", "episode_mismatch", "no_active", "active_id_mismatch",
+          "x_mismatch", "rotation_mismatch", "y_mismatch"
+        ] },
         "decision_step": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "retry_after_ms": { "type": "integer", "minimum": 1, "maximum": 18446744073709551615 }
       },

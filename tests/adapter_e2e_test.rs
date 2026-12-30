@@ -1162,7 +1162,7 @@ fn automatic_top_out_flushes_even_with_initial_request_pending() {
     let hello = serde_json::to_string(&create_hello(1, "drain", "3.2.1")).unwrap();
     writeln!(socket, "{hello}").unwrap();
     let mut reader = std::io::BufReader::new(socket);
-    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.5.0");
+    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.6.0");
     // Advance gravity alone. Leave the hello request queued and suppress broadcasts.
     for _ in 0..50_000 {
         tui_tetris::runtime::advance(&mut session, &mut schedule, std::iter::empty(), &[], false);
@@ -1287,11 +1287,12 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
     use serde_json::json;
     let (server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
     let (mut lines, mut writer) = support::connect(addr).await;
-    let mut hello = create_hello(1, "guards", "3.5.0");
+    let mut hello = create_hello(1, "guards", "3.6.0");
     hello.requested.stream_observations = false;
     support::write_json_line(&mut writer, &hello).await;
     let welcome = read_json_line(&mut lines).await;
     assert_eq!(welcome["capabilities"]["action_precondition"], true);
+    assert_eq!(welcome["capabilities"]["action_y_range"], true);
     assert_eq!(welcome["capabilities"]["include_before"], true);
     let mut session = SessionRuntime::new(3);
     let mut schedule = ObservationSchedule::new(session.snapshot(), 20);
@@ -1307,12 +1308,15 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
         }
     }
     let actual = session.game().active().unwrap();
+    let mut range = id.clone();
+    range["y_range"] = json!({"min": strict["y"], "max":actual.y});
     let mut old_x = id.clone();
+    old_x["y_range"] = json!({"min":-128,"max":-100});
     old_x["x"] = json!(actual.x);
     let mut commands = Vec::new();
     for (seq, guard, actions) in [
         (2, strict, vec!["hardDrop"]),
-        (3, id.clone(), vec!["moveLeft"; 10]),
+        (3, range, vec!["moveLeft"; 10]),
         (4, old_x, vec!["hardDrop"]),
         (5, id.clone(), vec!["moveLeft"]),
         (6, id.clone(), vec![]),
@@ -1345,6 +1349,10 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
         if seq == 2 || seq == 4 {
             assert_eq!(reply["code"], "precondition_failed");
             assert_eq!(reply["decision_step"], session.logical_step());
+            assert_eq!(
+                reply["reason"],
+                if seq == 2 { "y_mismatch" } else { "x_mismatch" }
+            );
             for key in ["applied_step", "state_hash", "before"] {
                 assert!(reply.get(key).is_none());
             }
@@ -1401,6 +1409,7 @@ async fn rejected_guard_refresh_uses_the_decision_step_even_when_frames_coalesce
     assert_eq!(ack["seq"], 2);
     assert_eq!(rejection["seq"], 3);
     assert_eq!(rejection["code"], "precondition_failed");
+    assert_eq!(rejection["reason"], "active_id_mismatch");
     let decision = rejection["decision_step"].as_u64().unwrap();
     assert_eq!(decision, session.logical_step());
     assert_eq!(ack["applied_step"], decision);

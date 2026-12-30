@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.6.0 supports inclusive action height intervals and
+  structured guard failures. TTR2 can replay interval guards.
+
 - Adapter Protocol 3.5.0 reports guard decision steps, checks integer wire
   spelling and rejects ambiguous guarded actions after identity wrap.
 

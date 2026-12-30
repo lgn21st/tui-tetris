@@ -26,3 +26,15 @@
 {"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":4294967296}}}
 {"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"rotation":{"north":null}}}}
 {"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"place","place":{"x":3,"useHold":false,"rotation":"east"},"precondition":{"episode_id":0,"active_id":1}}}
+{"valid":true,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":-128,"max":127}}}}
+{"valid":true,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":3,"max":3}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":5,"max":2}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":1}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"max":2}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":null}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":[0,1]}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":true,"max":2}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":-129,"max":2}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":0,"max":128}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":1,"max":2,"x":0}}}}
+{"valid":false,"message":{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":0,"max":2},"y":1}}}

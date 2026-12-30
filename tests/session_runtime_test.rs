@@ -1,7 +1,7 @@
 use arrayvec::ArrayVec;
 use tetris_core::types::{GameAction, TICK_MS};
 use tetris_session::engine::session::{
-    ActionPrecondition, CommandError, GameCommand, SessionRuntime, StepInput,
+    ActionPrecondition, CommandError, GameCommand, GuardFailure, SessionRuntime, StepInput,
 };
 
 #[test]
@@ -181,7 +181,7 @@ fn gravity_changes_pose_but_not_instance_and_rejection_is_atomic() {
     assert_ne!(actual.y, initial.y);
     let input = StepInput::default()
         .with_remote(guarded(ActionPrecondition {
-            y: Some(initial.y),
+            y: Some(initial.y.into()),
             ..identity
         }))
         .with_remote(guarded(identity))
@@ -189,7 +189,7 @@ fn gravity_changes_pose_but_not_instance_and_rejection_is_atomic() {
     let result = session.transition(&input);
     assert_eq!(
         result.command_outcomes[0],
-        Err(CommandError::PreconditionFailed)
+        Err(CommandError::PreconditionFailed(GuardFailure::YMismatch))
     );
     assert_eq!(
         result.command_outcomes[1].unwrap().unwrap().active,
@@ -197,7 +197,9 @@ fn gravity_changes_pose_but_not_instance_and_rejection_is_atomic() {
     );
     assert_eq!(
         result.command_outcomes[2],
-        Err(CommandError::PreconditionFailed)
+        Err(CommandError::PreconditionFailed(
+            GuardFailure::ActiveIdMismatch
+        ))
     );
     assert_eq!(session.snapshot().piece_id, 2);
 }
@@ -221,20 +223,24 @@ fn hold_and_restart_invalidate_old_guards_and_replay_preserves_them() {
     assert_ne!(guard(&session).active_id, old.active_id);
     assert_eq!(
         result.command_outcomes[1],
-        Err(CommandError::PreconditionFailed)
+        Err(CommandError::PreconditionFailed(
+            GuardFailure::ActiveIdMismatch
+        ))
     );
     let restart = StepInput::default()
         .with_remote(GameCommand::action(GameAction::Restart))
         .with_remote(guarded(first));
     assert_eq!(
         session.transition(&restart).command_outcomes[1],
-        Err(CommandError::PreconditionFailed)
+        Err(CommandError::PreconditionFailed(
+            GuardFailure::EpisodeMismatch
+        ))
     );
     assert_eq!(guard(&session).active_id, first.active_id);
     let pose = session.game().active().unwrap();
     let exact = ActionPrecondition {
         x: Some(pose.x),
-        y: Some(pose.y),
+        y: Some(pose.y.into()),
         rotation: Some(pose.rotation),
         ..guard(&session)
     };
@@ -265,7 +271,9 @@ fn rotation_guard_reads_the_live_piece_and_failure_preserves_the_tick() {
     let result = session.transition(&input.with_remote(guarded(stale)));
     assert_eq!(
         result.command_outcomes[1],
-        Err(CommandError::PreconditionFailed)
+        Err(CommandError::PreconditionFailed(
+            GuardFailure::RotationMismatch
+        ))
     );
     assert_eq!(session.snapshot(), reference.snapshot());
     assert_eq!(session.logical_step(), reference.logical_step());
@@ -307,8 +315,53 @@ fn absent_piece_rejects_guards_but_unguarded_restart_reports_absence() {
     let result = session.transition(&input);
     assert_eq!(
         result.command_outcomes[0],
-        Err(CommandError::PreconditionFailed)
+        Err(CommandError::PreconditionFailed(GuardFailure::NoActive))
     );
     assert_eq!(result.command_outcomes[1].unwrap().unwrap().active, None);
     assert!(session.game().active().is_some());
+}
+
+#[test]
+fn inclusive_height_guards_and_rejections_round_trip_in_ttr2() {
+    use tetris_session::engine::replay::{ReplayTape, replay_and_verify};
+    use tetris_session::engine::session::HeightGuard;
+    let origin = SessionRuntime::new(3);
+    let y = origin.game().active().unwrap().y;
+    for (min, max, ok) in [
+        (y, y, true),
+        (y, y + 1, true),
+        (y - 1, y, true),
+        (-128, 127, true),
+        (y + 1, 127, false),
+        (-128, y - 1, false),
+    ] {
+        let p = ActionPrecondition {
+            y: Some(HeightGuard::new(min, max).unwrap()),
+            ..guard(&origin)
+        };
+        let input = StepInput::default().with_remote(guarded(p));
+        let mut session = SessionRuntime::new(3);
+        let result = session.transition(&input);
+        if ok {
+            assert!(result.command_outcomes[0].is_ok());
+        } else {
+            assert_eq!(
+                result.command_outcomes[0],
+                Err(CommandError::PreconditionFailed(GuardFailure::YMismatch))
+            );
+        }
+        assert_eq!(session.game().piece_id(), if ok { 2 } else { 1 });
+        let tape = ReplayTape::record(3, [input]);
+        let encoded = tape.encode();
+        let decoded = ReplayTape::decode(&encoded).unwrap();
+        assert_eq!(decoded.records(), tape.records());
+        replay_and_verify(&decoded).unwrap();
+        if min == -128 && max == 127 {
+            let invalid = String::from_utf8(encoded)
+                .unwrap()
+                .replace("-128..127", "5..2");
+            assert!(ReplayTape::decode(invalid.as_bytes()).is_err());
+        }
+    }
+    assert!(HeightGuard::new(1, 0).is_none());
 }

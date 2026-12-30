@@ -1,5 +1,13 @@
 # Adapter Protocol Changelog
 
+## 3.6.0
+
+- Check `welcome.capabilities.action_y_range` before using the optional
+  closed interval `precondition.y_range`. Existing exact `y` remains valid.
+- Guard rejection now includes one ordered `reason` alongside the unchanged
+  `decision_step`. Older servers may omit the reason. The error code,
+  refresh rule and successful ack format remain unchanged.
+
 ## 3.5.0
 
 - Guard rejections now include `decision_step`. Replan using a full observation

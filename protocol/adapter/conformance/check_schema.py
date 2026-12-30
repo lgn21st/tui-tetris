@@ -8,14 +8,25 @@ from pathlib import Path
 
 from jsonschema import Draft7Validator
 
-from adapter_verify import load_frame, validate_reply_steps
+from adapter_verify import GUARD_REASONS, load_frame, validate_reply
+
+
+def valid_frame(message):
+    if not validator.is_valid(message):
+        return False
+    # Draft 7 cannot compare two sibling fields.
+    if message["type"] == "command" and message["mode"] == "action":
+        interval = message.get("precondition", {}).get("y_range")
+        if interval is not None:
+            return interval["min"] <= interval["max"]
+    return True
 
 
 def require_invalid_reply(message):
     if validator.is_valid(message):
         raise ValueError(f"schema accepted invalid reply: {message}")
     try:
-        validate_reply_steps(message)
+        validate_reply(message)
     except ValueError:
         return
     raise ValueError(f"live checker accepted invalid reply: {message}")
@@ -27,22 +38,43 @@ Draft7Validator.check_schema(schema)
 validator = Draft7Validator(schema)
 for line in (root / "conformance/integer-frames.tsv").read_text().splitlines():
     expected, raw = line.split("\t", 1)
-    if validator.is_valid(load_frame(raw)) != (expected == "valid"):
+    if valid_frame(load_frame(raw)) != (expected == "valid"):
         raise ValueError(f"integer wire mismatch: {raw}")
 for line in (root / "conformance/commands.jsonl").read_text().splitlines():
     case = load_frame(line)
-    if validator.is_valid(case["message"]) != case["valid"]:
+    if valid_frame(case["message"]) != case["valid"]:
         raise ValueError(f"command contract mismatch: {line}")
 for line in (root / "SPEC.md").read_text().splitlines():
     if line.startswith("{"):
         message = load_frame(line)
-        validator.validate(message)
-        validate_reply_steps(message)
+        if not valid_frame(message):
+            raise ValueError(f"invalid example: {message}")
+        validate_reply(message)
+        if message["type"] == "welcome":
+            caps = message["capabilities"]
+            legacy = {k: v for k, v in caps.items() if k != "action_y_range"}
+            for flags in (legacy, {**legacy, "action_y_range": False}):
+                example = {**message, "capabilities": flags}
+                validator.validate(example)
+                validate_reply(example)
+            for overrides in ({"action_y_range": 1},
+                              {"action_y_range": True, "action_precondition": False}):
+                require_invalid_reply({**message, "capabilities": {**caps, **overrides}})
         if message["type"] == "ack":
             require_invalid_reply({**message, "decision_step": 1})
+            require_invalid_reply({**message, "reason": "y_mismatch"})
         if message.get("code") == "precondition_failed":
+            for reason in GUARD_REASONS:
+                example = {**message, "reason": reason}
+                validator.validate(example)
+                validate_reply(example)
             missing = {key: value for key, value in message.items() if key != "decision_step"}
-            validator.validate({**missing, "code": "invalid_command"})
+            ordinary = {**missing, "code": "invalid_command"}
+            require_invalid_reply(ordinary)
+            del ordinary["reason"]
+            validator.validate(ordinary)
+            require_invalid_reply({key: value for key, value in message.items() if key != "reason"})
+            require_invalid_reply({**message, "reason": "unknown"})
             for invalid in (missing, {**message, "code": "invalid_command"},
                             {**message, "applied_step": 1}, {**message, "state_hash": "0" * 16}):
                 require_invalid_reply(invalid)
@@ -67,5 +99,6 @@ for line in (root / "SPEC.md").read_text().splitlines():
 for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as capture:
         for line in capture:
-            validator.validate(load_frame(line))
+            if not valid_frame(load_frame(line)):
+                raise ValueError(f"invalid capture in {path}: {line}")
 print("OK: schema, contract vectors, examples and supplied captures")

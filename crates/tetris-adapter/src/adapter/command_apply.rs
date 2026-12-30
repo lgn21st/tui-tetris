@@ -4,6 +4,7 @@ use tetris_adapter_protocol::protocol::ErrorCode;
 use tetris_adapter_protocol::protocol::{ActionList, ActionName, CommandMessage};
 use tetris_core::types::GameAction;
 use tetris_session::engine::place::PlaceError;
+use tetris_session::engine::session::{ActionPrecondition, HeightGuard};
 
 pub fn map_place_error_code(err: PlaceError) -> ErrorCode {
     match err {
@@ -42,14 +43,17 @@ pub(super) fn map_command(cmd: &CommandMessage) -> ClientCommand {
             }
             ClientCommand::Actions {
                 actions,
-                precondition: precondition.map(|p| {
-                    tetris_session::engine::session::ActionPrecondition {
-                        episode_id: p.episode_id,
-                        active_id: p.active_id,
-                        x: p.x,
-                        y: p.y,
-                        rotation: p.rotation.map(Into::into),
-                    }
+                precondition: precondition.map(|p| ActionPrecondition {
+                    episode_id: p.episode_id,
+                    active_id: p.active_id,
+                    x: p.x,
+                    y: match p.y_range {
+                        Some(r) => {
+                            Some(HeightGuard::new(r.min, r.max).expect("validated height interval"))
+                        }
+                        None => p.y.map(HeightGuard::from),
+                    },
+                    rotation: p.rotation.map(Into::into),
                 }),
                 restart_seed: restart.as_ref().map(|r| r.seed),
             }

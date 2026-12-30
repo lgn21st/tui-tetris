@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.5.0";
+pub const PROTOCOL_VERSION: &str = "3.6.0";
 
 mod version;
 pub use version::is_compatible_protocol_version;
@@ -93,6 +93,8 @@ pub struct WelcomeMessage {
 pub struct ServerCapabilities {
     #[serde(default)]
     pub action_precondition: bool,
+    #[serde(default)]
+    pub action_y_range: bool,
     #[serde(default)]
     pub include_before: bool,
     pub formats: [CapabilityFormat; 1],
@@ -201,6 +203,18 @@ pub struct BeforeSnapshot {
     pub active: Option<ActivePieceSnapshot>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuardReason {
+    IdentityExhausted,
+    EpisodeMismatch,
+    NoActive,
+    ActiveIdMismatch,
+    XMismatch,
+    RotationMismatch,
+    YMismatch,
+}
+
 /// Error message
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorMessage {
@@ -214,6 +228,8 @@ pub struct ErrorMessage {
     pub retry_after_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_step: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<GuardReason>,
 }
 
 mod observation;
@@ -260,6 +276,7 @@ pub fn create_welcome(
         game_id: "tui-tetris".to_string(),
         capabilities: ServerCapabilities {
             action_precondition: true,
+            action_y_range: true,
             include_before: true,
             formats: [CapabilityFormat::Json],
             command_modes: [CapabilityCommandMode::Action, CapabilityCommandMode::Place],
@@ -343,6 +360,7 @@ pub fn create_error(seq: u64, code: ErrorCode, message: &str) -> ErrorMessage {
         message: message.to_string(),
         retry_after_ms: None,
         decision_step: None,
+        reason: None,
     }
 }
 
@@ -355,6 +373,7 @@ pub fn create_backpressure_error(seq: u64, message: &str, retry_after_ms: u64) -
         message: message.to_string(),
         retry_after_ms: Some(retry_after_ms.max(1)),
         decision_step: None,
+        reason: None,
     }
 }
 
@@ -373,7 +392,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.5.0");
+        assert_eq!(PROTOCOL_VERSION, "3.6.0");
     }
     use tetris_core::types::CoreLastEvent;
 

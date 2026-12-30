@@ -1,7 +1,8 @@
 //! Stable command recording and deterministic replay verification.
 
 use crate::engine::session::{
-    ActionPrecondition, CommandError, CommandOutcome, GameCommand, SessionRuntime, StepInput,
+    ActionPrecondition, CommandError, CommandOutcome, GameCommand, HeightGuard, SessionRuntime,
+    StepInput,
 };
 use arrayvec::ArrayVec;
 use tetris_core::core::{GameSnapshot, stable_state_hash};
@@ -44,7 +45,7 @@ pub fn transition_hash(
     for outcome in outcomes {
         let code = match outcome {
             Ok(_) => 0,
-            Err(CommandError::PreconditionFailed) => 7,
+            Err(CommandError::PreconditionFailed(_)) => 7,
             Err(CommandError::Place(error)) => match error {
                 crate::engine::place::PlaceError::HoldUnavailable => 1,
                 crate::engine::place::PlaceError::RotationBlocked => 2,
@@ -161,7 +162,11 @@ impl ReplayTape {
                                 p.episode_id,
                                 p.active_id,
                                 axis(p.x),
-                                axis(p.y),
+                                match p.y {
+                                    None => "-".to_owned(),
+                                    Some(h) if h.min == h.max => h.min.to_string(),
+                                    Some(h) => format!("{}..{}", h.min, h.max),
+                                },
                                 p.rotation.map_or("-", |r| r.as_str())
                             ));
                         } else {
@@ -248,7 +253,16 @@ impl ReplayTape {
                                 episode_id: episode.parse().map_err(|_| "invalid guard episode")?,
                                 active_id: active.parse().map_err(|_| "invalid guard instance")?,
                                 x: axis(x)?,
-                                y: axis(y)?,
+                                y: match y.split_once("..") {
+                                    None => axis(y)?.map(HeightGuard::from),
+                                    Some((lo, hi)) => Some(
+                                        HeightGuard::new(
+                                            lo.parse().map_err(|_| "invalid minimum height")?,
+                                            hi.parse().map_err(|_| "invalid maximum height")?,
+                                        )
+                                        .ok_or("reversed height interval")?,
+                                    ),
+                                },
                                 rotation: if *r == "-" {
                                     None
                                 } else {

@@ -15,7 +15,7 @@ recorded in `VERSION`; the current release notes are in `CHANGELOG.md`.
 - `conformance/commands.jsonl`: shared positive and negative command vectors.
 - `conformance/check_schema.py`: Draft 7 schema, examples, vectors and optional
   JSON-Lines capture validation. Run `uv run conformance/check_schema.py` with
-  optional capture paths. Supply only valid protocol messages.
+  optional capture paths. The checker also compares interval endpoints. Supply only valid protocol messages.
 - `CHANGELOG.md`: protocol changes relevant to implementers.
 - `VERSION`: current protocol version.
 
@@ -43,7 +43,8 @@ python3 conformance/adapter_verify.py all --host 127.0.0.1 --port 7777
 
 The bundled client exercises selected portable happy paths: readiness, control
 claim, restart, guarded action acceptance, rejection and refresh, pre-action poses, applied-state acknowledgements and fixed-seed gameplay checkpoints.
-The `actions` check (also included in `all`) requires both optional capabilities
+The `actions` check exercises height acceptance and rejection when
+`action_y_range` is advertised. It also runs in `all` and requires the capabilities
 `action_precondition` and `include_before`. For adapters without these extensions,
 run the other checks individually. The determinism check compares persistent state at piece boundaries. Exact timers, events and
 hashes across runs require a controlled logical clock. Passing it does not constitute full protocol conformance.

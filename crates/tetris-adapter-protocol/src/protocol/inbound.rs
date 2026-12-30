@@ -193,8 +193,24 @@ pub struct ActionGuard {
     pub x: Option<i8>,
     #[serde(default, deserialize_with = "present")]
     pub y: Option<i8>,
+    #[serde(default, deserialize_with = "optional_object")]
+    pub y_range: Option<HeightRange>,
     #[serde(default, deserialize_with = "guard_rotation")]
     pub rotation: Option<RotationLower>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeightRange {
+    pub min: i8,
+    pub max: i8,
+}
+
+impl ActionGuard {
+    fn valid_height(self) -> bool {
+        self.y_range
+            .is_none_or(|r| self.y.is_none() && r.min <= r.max)
+    }
 }
 
 fn guard_rotation<'de, D: serde::Deserializer<'de>>(
@@ -397,7 +413,8 @@ pub fn parse_message(json: &str) -> Result<ParsedMessage, InvalidMessage> {
     if let Ok(f) = serde_json::from_str::<CommandFields>(json) {
         let command = match (f.mode, f.actions, f.restart, f.place) {
             (CommandMode::Action, Some(actions), restart, None)
-                if restart.is_none() || actions.0.contains(&ActionName::Restart) =>
+                if (restart.is_none() || actions.0.contains(&ActionName::Restart))
+                    && f.precondition.is_none_or(ActionGuard::valid_height) =>
             {
                 CommandMessage::Action {
                     actions,

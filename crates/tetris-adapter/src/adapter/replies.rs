@@ -6,10 +6,10 @@ use super::runtime::{ClientResponder, InboundCommand, InboundPayload};
 use arrayvec::ArrayVec;
 use std::sync::Arc;
 use tetris_adapter_protocol::protocol::{
-    BeforeSnapshot, ErrorCode, create_applied_ack, create_error,
+    BeforeSnapshot, ErrorCode, GuardReason, create_applied_ack, create_error,
 };
 use tetris_session::engine::session::{
-    CommandError, MAX_COMMANDS_PER_STEP, SessionRuntime, StepInput, Transition,
+    CommandError, GuardFailure, MAX_COMMANDS_PER_STEP, SessionRuntime, StepInput, Transition,
 };
 
 impl InboundCommand {
@@ -63,13 +63,22 @@ impl PendingReplies {
                     }
                     responder.send_ack(ack);
                 }
-                Err(CommandError::PreconditionFailed) => {
+                Err(CommandError::PreconditionFailed(reason)) => {
                     let mut error = create_error(
                         seq,
                         ErrorCode::PreconditionFailed,
                         "action precondition failed",
                     );
                     error.decision_step = Some(session.logical_step());
+                    error.reason = Some(match reason {
+                        GuardFailure::IdentityExhausted => GuardReason::IdentityExhausted,
+                        GuardFailure::EpisodeMismatch => GuardReason::EpisodeMismatch,
+                        GuardFailure::NoActive => GuardReason::NoActive,
+                        GuardFailure::ActiveIdMismatch => GuardReason::ActiveIdMismatch,
+                        GuardFailure::XMismatch => GuardReason::XMismatch,
+                        GuardFailure::RotationMismatch => GuardReason::RotationMismatch,
+                        GuardFailure::YMismatch => GuardReason::YMismatch,
+                    });
                     responder.send_error(error);
                 }
                 Err(CommandError::Place(error)) => {

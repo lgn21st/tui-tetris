@@ -20,3 +20,6 @@ valid	{"type":"command","seq":2,"ts":18446744073709551615,"mode":"action","actio
 invalid	{"type":"command","seq":2,"ts":18446744073709551616,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"x":3}}
 invalid	{"type":"command","seq":2,"ts":1e1,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"x":3}}
 invalid	{"type":"command","seq":2,"ts":-1,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"x":3}}
+invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":1.0,"max":3}}}
+invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":1e0,"max":3}}}
+invalid	{"type":"command","seq":2,"ts":0,"mode":"action","actions":[],"precondition":{"episode_id":0,"active_id":1,"y_range":{"min":-0,"max":3}}}

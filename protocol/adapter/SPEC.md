@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.5.0
+# Tetris AI Adapter Protocol 3.6.0
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,7 +10,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.5.0` in welcome messages.
+- Implementations of this release report `3.6.0` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -79,8 +79,9 @@ Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
 - `capabilities.features` is the union of `features_always` and
   `features_optional`.
 
-Two optional booleans in `welcome.capabilities` advertise action extensions:
-`action_precondition` and `include_before`. Absence means unsupported. These
+Optional booleans in `welcome.capabilities` advertise `action_precondition`,
+`action_y_range` and `include_before`. Absence means unsupported.
+`action_y_range=true` requires `action_precondition=true`. These
 are command options, separate from the observation feature lists. Clients
 MUST check the corresponding capability before use and MUST NOT silently
 downgrade a guarded request to an unguarded one.
@@ -88,7 +89,7 @@ downgrade a guarded request to an unguarded one.
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.5.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.0","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -162,13 +163,24 @@ actions and no guarantee of a particular resulting pose.
 #### Optional action guard and pre-action pose
 
 ```json
-{"type":"command","seq":9,"ts":1730000001400,"mode":"action","actions":["moveLeft","hardDrop"],"precondition":{"episode_id":3,"active_id":18,"x":4,"rotation":"north"},"include_before":true}
+{"type":"command","seq":9,"ts":1730000001400,"mode":"action","actions":["moveLeft","hardDrop"],"precondition":{"episode_id":3,"active_id":18,"x":4,"rotation":"north","y_range":{"min":12,"max":14}},"include_before":true}
 ```
 
 - `precondition` requires unsigned 32-bit `episode_id` and `active_id`.
   Optional `x`, `y` (signed 8-bit origin coordinates) and `rotation` match
   the corresponding active fields exactly. Omitted pose fields are unconstrained.
   A gravity step can invalidate a height check while leaving identity intact.
+- Only when `action_y_range` is advertised, clients MAY replace exact `y`
+  with `y_range`. Supply exactly two signed 8-bit integer members, `min`
+  and `max`. Match the live origin when `min <= y <= max`. Equal endpoints
+  are equivalent to exact `y`. Supplying both forms, reversed bounds,
+  nulls or missing endpoints MUST return `invalid_command` before dispatch.
+  Draft 7 cannot compare siblings. Check endpoint order separately.
+- Clients choose a continuous interval safe for the entire action group.
+  The server checks only membership at dispatch. It makes no guarantee
+  that all rows in the interval produce equivalent moves or locks.
+  Without range support, use an independently safe exact row or stop.
+  Never silently remove the height constraint.
 - The authority MUST compare all supplied fields against live state immediately
   before the first action, including effects of earlier commands in this step.
   No input or tick may intervene between comparison and group execution.
@@ -188,8 +200,27 @@ actions and no guarantee of a particular resulting pose.
 
 ```json
 {"type":"ack","seq":9,"ts":1730000001416,"status":"ok","correlation_seq":9,"applied_step":43,"state_hash":"e1bca4d1b673b8c2","before":{"episode_id":3,"active_id":18,"active":{"kind":"t","x":4,"y":13,"rotation":"north"}}}
-{"type":"error","seq":10,"ts":1730000001432,"code":"precondition_failed","decision_step":44,"message":"action precondition failed"}
+{"type":"error","seq":10,"ts":1730000001432,"code":"precondition_failed","decision_step":44,"reason":"y_mismatch","message":"action precondition failed"}
 ```
+
+#### Guard rejection reasons
+
+Starting in 3.6, only `precondition_failed` errors carry a mandatory
+`reason`. Return exactly the first applicable reason in the following order.
+
+| Priority | Reason | Condition |
+| --- | --- | --- |
+| 1 | `identity_exhausted` | Counter wrap prevents safe identification |
+| 2 | `episode_mismatch` | Different episode |
+| 3 | `no_active` | No active piece |
+| 4 | `active_id_mismatch` | Different active instance |
+| 5 | `x_mismatch` | Horizontal origin differs |
+| 6 | `rotation_mismatch` | Rotation differs |
+| 7 | `y_mismatch` | Height differs from exact y or lies outside the interval |
+
+A missing reason on a legacy server gives no detail about the mismatch.
+Clients SHOULD handle unknown future reasons as generic guard failures.
+Do not parse `message` or infer that other fields matched.
 
 #### Refresh after rejection
 
@@ -401,6 +432,9 @@ separately. Example traces for conformance tests:
 4. Let gravity change only y. A stale height guard fails while the same
    identity-only guard may pass. Swap held and active pieces of the same
    kind and verify that the old identity fails even at the same pose.
+5. With range support, accept both endpoints of [2, 5]. Reject 1 and 6
+   with `y_mismatch`. When x also differs, report `x_mismatch` and retain
+   the same decision step. A malformed interval has neither diagnostic field.
 
 The bundled black-box client covers the portable happy paths. Implementations
 must add local tests for error paths, resource bounds, and process cleanup.

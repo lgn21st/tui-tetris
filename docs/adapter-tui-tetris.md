@@ -5,7 +5,7 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Protocol and transport
 
-- Protocol version: `3.5.0`.
+- Protocol version: `3.6.0`.
 - Welcome reports the combined rules and timing profile in `ruleset_id`
   (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
   of the protocol version when evaluating deterministic runs.
@@ -39,11 +39,15 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Guarded actions
 
-Both action capabilities are enabled. Use the latest observation's
+The server advertises `action_precondition`, `action_y_range` and `include_before`. Use the latest observation's
 `episode_id` and `active_id` for instance protection. A nonempty hold swap
 can preserve `piece_id` while changing `active_id`. Add `y` only if natural
 descent should invalidate the decision. A failed guard consumes the sequence
 and returns `precondition_failed` without applying any action.
+For consecutive acceptable rows use `y_range` with inclusive `min` and `max`
+instead of `y`. The client owns equivalence analysis. Session checks one
+interval against the live origin. The first failed check supplies `reason`
+in SPEC §6.1 order. Both exact and interval failures use `y_mismatch`.
 The optional `before.active` describes the piece at command dispatch, including
 earlier commands in that step. A blocked move still receives a successful
 ack. The adapter hash excludes the active token and pre-action pose.

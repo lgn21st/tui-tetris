@@ -46,7 +46,7 @@ pub struct ActionPrecondition {
     pub episode_id: u32,
     pub active_id: u32,
     pub x: Option<i8>,
-    pub y: Option<i8>,
+    pub y: Option<HeightGuard>,
     pub rotation: Option<Rotation>,
 }
 
@@ -57,22 +57,67 @@ pub struct ActionBefore {
     pub active: Option<tetris_core::core::ActiveSnapshot>,
 }
 
+/// A single inclusive interval. Exact guards use equal endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeightGuard {
+    pub(super) min: i8,
+    pub(super) max: i8,
+}
+
+impl HeightGuard {
+    pub fn new(min: i8, max: i8) -> Option<Self> {
+        (min <= max).then_some(Self { min, max })
+    }
+}
+
+impl From<i8> for HeightGuard {
+    fn from(y: i8) -> Self {
+        Self { min: y, max: y }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardFailure {
+    IdentityExhausted,
+    EpisodeMismatch,
+    NoActive,
+    ActiveIdMismatch,
+    XMismatch,
+    RotationMismatch,
+    YMismatch,
+}
+
 impl ActionPrecondition {
-    fn matches(self, before: ActionBefore) -> bool {
-        self.episode_id == before.episode_id
-            && self.active_id == before.active_id
-            && before.active.is_some_and(|piece| {
-                self.x.is_none_or(|x| x == piece.x)
-                    && self.y.is_none_or(|y| y == piece.y)
-                    && self.rotation.is_none_or(|r| r == piece.rotation)
-            })
+    // The first mismatch is observable. Keep this order consistent with SPEC §6.1.
+    fn check(self, before: ActionBefore, unique: bool) -> Result<(), GuardFailure> {
+        use GuardFailure::*;
+        if !unique {
+            return Err(IdentityExhausted);
+        }
+        if self.episode_id != before.episode_id {
+            return Err(EpisodeMismatch);
+        }
+        let piece = before.active.ok_or(NoActive)?;
+        if self.active_id != before.active_id {
+            return Err(ActiveIdMismatch);
+        }
+        if self.x.is_some_and(|x| x != piece.x) {
+            return Err(XMismatch);
+        }
+        if self.rotation.is_some_and(|r| r != piece.rotation) {
+            return Err(RotationMismatch);
+        }
+        if self.y.is_some_and(|h| !(h.min..=h.max).contains(&piece.y)) {
+            return Err(YMismatch);
+        }
+        Ok(())
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandError {
     Place(PlaceError),
-    PreconditionFailed,
+    PreconditionFailed(GuardFailure),
 }
 
 /// Actions carry the pose at dispatch. Placement has no action pose.
@@ -218,10 +263,10 @@ fn apply_game_command(game: &mut GameState, command: &GameCommand) -> CommandOut
                 active_id: game.active_id(),
                 active: game.active().map(Into::into),
             };
-            if precondition
-                .is_some_and(|guard| !game.identity_is_unique() || !guard.matches(before))
-            {
-                return Err(CommandError::PreconditionFailed);
+            if let Some(guard) = precondition {
+                guard
+                    .check(before, game.identity_is_unique())
+                    .map_err(CommandError::PreconditionFailed)?;
             }
             let mut restart_seed = *restart_seed;
             for &action in actions {
@@ -242,5 +287,43 @@ fn apply_game_command(game: &mut GameState, command: &GameCommand) -> CommandOut
         } => apply_place(game, *x, *rotation, *use_hold)
             .map(|_| None)
             .map_err(CommandError::Place),
+    }
+}
+
+#[test]
+fn guard_reports_only_the_first_failure_in_protocol_order() {
+    use GuardFailure::*;
+    let mut guard = ActionPrecondition {
+        episode_id: 1,
+        active_id: 1,
+        x: Some(4),
+        rotation: Some(Rotation::East),
+        y: Some(HeightGuard::new(2, 5).unwrap()),
+    };
+    let mut before = ActionBefore {
+        episode_id: 0,
+        active_id: 0,
+        active: None,
+    };
+    assert_eq!(guard.check(before, false), Err(IdentityExhausted));
+    assert_eq!(guard.check(before, true), Err(EpisodeMismatch));
+    before.episode_id = 1;
+    assert_eq!(guard.check(before, true), Err(NoActive));
+    before.active = Some(tetris_core::core::ActiveSnapshot {
+        kind: tetris_core::types::PieceKind::T,
+        rotation: Rotation::North,
+        x: 3,
+        y: 1,
+    });
+    assert_eq!(guard.check(before, true), Err(ActiveIdMismatch));
+    before.active_id = 1;
+    assert_eq!(guard.check(before, true), Err(XMismatch));
+    guard.x = None;
+    assert_eq!(guard.check(before, true), Err(RotationMismatch));
+    guard.rotation = None;
+    assert_eq!(guard.check(before, true), Err(YMismatch));
+    for y in i8::MIN..=i8::MAX {
+        before.active.as_mut().unwrap().y = y;
+        assert_eq!(guard.check(before, true).is_ok(), (2..=5).contains(&y));
     }
 }

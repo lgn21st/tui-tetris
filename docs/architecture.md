@@ -145,8 +145,11 @@ A legacy tape that recorded a stale board on a same-step restart and lock may
 report a mismatch. Preserve the original and inspect the first divergent step.
 TTR2 preserves existing A and P records and outcome codes. Guarded actions
 use tab-separated `R G seed actions episode_id active_id x y rotation`
-records. A dash denotes an omitted seed or pose component. Older readers
-reject G records. Guard failure contributes outcome code 7. The session
+records. A dash denotes an omitted seed or pose component.
+The y column stores a decimal row for exact and single-row guards, or
+`min..max` for a wider inclusive interval. Pre-3.6 readers cannot parse
+intervals. Readers before 3.4 reject all G records. Reasons are derived
+on replay and do not change guard failure outcome code 7. The session
 re-evaluates guards against the live piece before each command and captures
 its pre-action pose. The adapter alone tracks the response preference, so
 `include_before` has no effect on tape contents or hashes.
