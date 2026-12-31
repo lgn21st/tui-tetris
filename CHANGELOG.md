@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.6.2 validates nested ACK and observation poses in the
+  online checker and accepts valid 3.x version text beyond u64 limits.
+
 - Adapter Protocol 3.6.1 accepts alternative server capabilities in observe,
   clarifies restart and placement, and aligns wire validation and TCP checks.
 

@@ -13,12 +13,14 @@ recorded in `VERSION`; the current release notes are in `CHANGELOG.md`.
   Parse the bytes after the tab directly. Re-encoding can erase spelling
   differences. Use the bundled checker alongside Draft 7 for captures.
 - `conformance/commands.jsonl`: shared positive and negative command vectors.
+- `conformance/versions.jsonl`: expected 3.x compatibility for version strings
+  in hello and welcome. The live release probe still checks the exact release.
 - `conformance/welcomes.jsonl`: observer handshake examples covering
   alternative mode sets, promotion policies and inconsistent capabilities.
 - `conformance/check_schema.py`: Draft 7 schema, examples, vectors and optional
   JSON-Lines capture validation. Run `uv run conformance/check_schema.py` with
   optional capture paths. The checker rejects duplicate members and
-  checks interval order, feature unions, ACK correlation and observation
+  checks interval order, feature unions, ACK correlation, nested poses and observation
   invariants. Supply valid protocol frames in captures. A frame check cannot
   establish request ordering or capabilities negotiated earlier.
 - `CHANGELOG.md`: protocol changes relevant to implementers.

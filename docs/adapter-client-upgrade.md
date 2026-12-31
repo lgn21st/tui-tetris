@@ -1,12 +1,17 @@
-# tetris-ai-cli 适配指南 · Adapter Protocol 3.6.1
+# tetris-ai-cli 适配指南 · Adapter Protocol 3.6.2
 
-适用基线为 3.6.0 → 3.6.1。上游为 [tui-tetris 的 e60ed5e 提交][release]，可查看 [完整差异][diff]。本文给出下游审查标准，尚未检查 tetris-ai-cli 的代码或运行结果。
+适用于从 3.6.0 或 3.6.1 升级到 3.6.2。本文给出下游审查标准，尚未检查 tetris-ai-cli 的代码或运行结果。
 
-**升级判断**：3.6.1 保留现有消息结构、错误码和能力开关。已正确实现 3.6.0 的客户端通常只需核对版本策略、解析器和状态机假设。优先排查会导致拒绝连接、误判命令成功或复用旧计划的情况。若客户端仍基于 3.5 或更早版本，还需按 [变更记录][changes] 补查中间版本。
+**从 3.6.1 升级**：优先复核以下两项，已有的守卫和恢复流程不变。
+
+- 在线校验器现在检查 ACK 的 `before` 和观察帧的活动块。身份字段按 u32 校验，坐标按 i8 校验。仅当动作请求指定 `include_before=true` 时，成功 ACK 才必须包含 `before`，其中 `active` 不可省略，允许显式 `null`。非空时检查方块种类、朝向和两个坐标。用原始报文测试 `x=3.0` 与 `y=false`，两者均应被拒绝。
+- 版本号按 SemVer 文本判断，核心数字段不受 u64 上限约束。兼容性判断应接受 `3.6.18446744073709551616`，拒绝核心数字段的前导零及版本号末尾的换行。构建元数据允许前导零，例如 `3.6.2+build.007`。可直接使用 [版本样本][versions]。固定版本实验仍可要求精确匹配。
+
+**升级判断**：3.6.2 保留现有消息结构、错误码和能力开关。已正确实现 3.6.0 的客户端通常只需核对版本策略、解析器和状态机假设。优先排查会导致拒绝连接、误判命令成功或复用旧计划的情况。若客户端仍基于 3.5 或更早版本，还需按 [变更记录][changes] 补查中间版本。
 
 ## 1. 按客户端执行路径审查
 
-| 检查位置 | 3.6.1 的处理要求 | 常见失败表现 |
+| 检查位置 | 3.6.2 的处理要求 | 常见失败表现 |
 | --- | --- | --- |
 | 握手与版本 | hello 声明客户端实际实现的版本。解析 welcome 的 SemVer，拒绝不兼容主版本。通用客户端按所需能力接入兼容的 3.x。固定实验可另行锁定版本和 `ruleset_id` | 只接受字符串 `3.6.0`，服务端补丁升级后无法连接 |
 | 能力协商 | 发送前检查 `command_modes`。仅支持 action 的服务端合法。纯观察仍须在 hello 中填写 `requested.command_mode` 作为偏好，但不要求服务端支持该模式。`promotion_order` 是非空策略字符串，`features` 是 `features_always` 与 `features_optional` 的并集，比较时忽略顺序 | 要求数组固定长度、顺序或固定提升策略 |
@@ -40,7 +45,7 @@
 
 | 输入或场景 | 预期结果 |
 | --- | --- |
-| 3.6.0 客户端连接 3.6.1 服务端，所需能力齐全 | 通用模式正常握手。固定版本策略单独报告 |
+| 3.6.0 或 3.6.1 客户端连接 3.6.2 服务端，所需能力齐全 | 通用模式正常握手。固定版本策略单独报告 |
 | 仅声明 place，客户端请求 action | 发送前报告缺少能力，线上无 action 命令。观察仍可用 |
 | 握手序号为 `1.0`、`1e0`，或坐标为 `-0`、布尔值 | 编码检查拒绝。另用 command 或 control 验证最大 u64 序号可无损往返，握手序号固定为整数 1 |
 | 同一守卫内出现 `"y"` 和 `"\u0079"` | 有效信封下返回 `invalid_command`，消耗请求序号，不带 `reason` 或 `decision_step` |
@@ -52,7 +57,7 @@
 
 ## 5. 上游对照测试
 
-在 tui-tetris 仓库的 e60ed5e 版本执行。终端 A 启动独立测试实例。
+在 tui-tetris 仓库确认 `protocol/adapter/VERSION` 为 `3.6.2` 后执行。终端 A 启动独立测试实例。
 
 ```bash
 TETRIS_AI_DISABLED=0 TETRIS_AI_HOST=127.0.0.1 TETRIS_AI_PORT=7777 cargo run --locked -- headless --seed 7
@@ -69,13 +74,12 @@ python3 scripts/adapter_verify.py all --host 127.0.0.1 --port 7777 --pieces 8
 
 以 [协议规范][spec]、[Schema][schema] 和 [TCP 传输约定][tcp] 为准。
 
-[release]: https://github.com/lgn21st/tui-tetris/commit/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc
-[diff]: https://github.com/lgn21st/tui-tetris/compare/94cb04f04817977465a0b2a0667f8ec042ff1ecc...e60ed5ec12356e83ba1829fe801aaa39ad8b1adc
-[changes]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/CHANGELOG.md
-[spec]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/SPEC.md
-[schema]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/schema.json
-[tcp]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/profiles/tcp-json-lines.md
-[welcomes]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/conformance/welcomes.jsonl
-[raw]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/conformance/integer-frames.tsv
-[commands]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/protocol/adapter/conformance/commands.jsonl
-[profile]: https://github.com/lgn21st/tui-tetris/blob/e60ed5ec12356e83ba1829fe801aaa39ad8b1adc/docs/adapter-tui-tetris.md
+[changes]: ../protocol/adapter/CHANGELOG.md
+[spec]: ../protocol/adapter/SPEC.md
+[schema]: ../protocol/adapter/schema.json
+[tcp]: ../protocol/adapter/profiles/tcp-json-lines.md
+[welcomes]: ../protocol/adapter/conformance/welcomes.jsonl
+[raw]: ../protocol/adapter/conformance/integer-frames.tsv
+[commands]: ../protocol/adapter/conformance/commands.jsonl
+[profile]: ./adapter-tui-tetris.md
+[versions]: ../protocol/adapter/conformance/versions.jsonl

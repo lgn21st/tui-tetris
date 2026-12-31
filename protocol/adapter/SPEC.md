@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.6.1
+# Tetris AI Adapter Protocol 3.6.2
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -10,7 +10,13 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
 ## 1. Versioning and compatibility
 
 - Every hello and welcome contains `protocol_version` as semantic version text.
-- Implementations of this release report `3.6.1` in welcome messages.
+- Compare the major component against the ASCII text `3`. Core components
+  are nonempty ASCII decimal digit strings without leading zeroes except
+  for `0`. They have no machine integer limit. Transport frame limits still
+  apply. For example, `3.6.18446744073709551616` is compatible. Whitespace,
+  including a trailing newline, is invalid. These rules concern version
+  strings only. JSON integer fields remain bounded as specified in §2.
+- Implementations of this release report `3.6.2` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -104,7 +110,7 @@ downgrade a guarded request to an unguarded one.
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.1","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.2","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -212,7 +218,10 @@ actions and no guarantee of a particular resulting pose.
 - `include_before` defaults to false and is independent of the guard.
   When true, the successful ack MUST include `before` sampled at that same
   boundary, with both IDs and an `active` object in observation format or
-  explicit null if absent. Otherwise omit `before`. Errors and control or
+  explicit null if absent. Both IDs are unsigned 32-bit integers. A non-null
+  piece requires `kind`, `rotation` and signed 8-bit origin coordinates `x`
+  and `y`. The integer encoding rules in §2 apply at every nesting level.
+  When the option is false, omit `before`. Errors and control or
   place acks never include it. Neither option is valid in place mode.
 - Missing IDs, unknown guard members, explicit null options and invalid
   field types are malformed commands, distinct from a valid guard mismatch.

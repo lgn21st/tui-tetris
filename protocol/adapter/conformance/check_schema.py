@@ -32,9 +32,45 @@ def require_invalid_reply(message):
         raise ValueError(f"schema accepted invalid reply: {message}")
     try:
         validate_reply(message)
-    except ValueError:
+    except (ValueError, RuntimeError):
         return
     raise ValueError(f"live checker accepted invalid reply: {message}")
+
+
+def check_pose(message):
+    # Exercise the same raw numeric tokens in both pose locations.
+    ack = message["type"] == "ack"
+    owner = message["before"] if ack else message
+    active = owner["active"]
+
+    def frame(**fields):
+        updated = {**owner, **fields}
+        return {**message, "before": updated} if ack else updated
+
+    for key in ("x", "y"):
+        for token in ("3.0", "3e0", "-0", "false", "true", "null", '"3"', "-129", "128"):
+            require_invalid_reply(frame(active={**active, key: load_frame(token)}))
+    for key, value in (("kind", "T"), ("rotation", "up"), ("kind", []), ("rotation", {})):
+        require_invalid_reply(frame(active={**active, key: value}))
+    for key in ("kind", "rotation", "x", "y"):
+        require_invalid_reply(frame(active={k: v for k, v in active.items() if k != key}))
+    for key in ("episode_id", "active_id"):
+        for token in ("false", "1.0", "-1", "4294967296", "null"):
+            require_invalid_reply(frame(**{key: load_frame(token)}))
+    require_invalid_reply(frame(active=[]))
+    for x, y in ((-128, 127), (127, -128)):
+        if not valid_frame(frame(active={**active, "x": x, "y": y}, episode_id=0, active_id=4294967295)):
+            raise ValueError("valid pose boundary rejected")
+    if ack:
+        require_invalid_reply({**message, "before": None})
+        for key in ("episode_id", "active_id", "active"):
+            require_invalid_reply({**message, "before": {k: v for k, v in owner.items() if k != key}})
+        if not valid_frame(frame(active=None)):
+            raise ValueError("explicitly absent pre-action piece rejected")
+    else:
+        require_invalid_reply(frame(active=None))
+        if not valid_frame(frame(playable=False, paused=True, active=None)):
+            raise ValueError("paused observation with no piece rejected")
 
 
 root = Path(__file__).resolve().parents[1]
@@ -59,6 +95,11 @@ for line in (root / "SPEC.md").read_text().splitlines():
         message = load_frame(line)
         if not valid_frame(message):
             raise ValueError(f"invalid example: {message}")
+        if message["type"] in ("hello", "welcome"):
+            for row in (root / "conformance/versions.jsonl").read_text().splitlines():
+                case = load_frame(row)
+                if validator.is_valid({**message, "protocol_version": case["version"]}) != case["valid"]:
+                    raise ValueError(f'{message["type"]} version mismatch: {row}')
         if message["type"] == "welcome":
             if valid_frame({**message, "seq": load_frame("1.0")}):
                 raise ValueError("non-integer welcome sequence accepted")
@@ -98,8 +139,7 @@ for line in (root / "SPEC.md").read_text().splitlines():
             for token in ("true", "-1", "-0", "3.0", "3e0", "18446744073709551616"):
                 require_invalid_reply({**message, "decision_step": load_frame(token)})
         if message["type"] == "ack" and "before" in message:
-            before = message["before"]
-            validator.validate({**message, "before": {**before, "active": None}})
+            check_pose(message)
             control = {k: v for k, v in message.items() if k not in ("applied_step", "state_hash")}
             if validator.is_valid(control):
                 raise ValueError("control ack accepted with before")
@@ -108,6 +148,7 @@ for line in (root / "SPEC.md").read_text().splitlines():
             if validator.is_valid({**message, "before": pose}):
                 raise ValueError("error accepted with before")
         if message["type"] == "observation" and message["playable"]:
+            check_pose(message)
             for key in ("width", "height"):
                 board = message["board"]
                 if valid_frame({**message, "board": {**board, key: load_frame(f"{board[key]}.0")}}):

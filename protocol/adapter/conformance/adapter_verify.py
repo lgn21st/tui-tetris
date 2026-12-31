@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.6.1."""
+"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.6.2."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-PROTOCOL_VERSION = "3.6.1"
+PROTOCOL_VERSION = "3.6.2"
 
 
 def unique_object(pairs):
@@ -41,6 +41,32 @@ GUARD_REASONS = (
     "identity_exhausted", "episode_mismatch", "no_active", "active_id_mismatch",
     "x_mismatch", "rotation_mismatch", "y_mismatch",
 )
+
+
+def validate_pose(owner: dict[str, Any], *, before: bool) -> None:
+    # An observation can predate active_id support. A requested before
+    # snapshot always carries both IDs and an explicit active member.
+    for key in ("episode_id", "active_id"):
+        if key == "active_id" and not before and key not in owner:
+            continue
+        value = owner.get(key)
+        if type(value) is not int or not 0 <= value <= 0xFFFFFFFF:
+            raise ValueError(f"invalid or missing {key}")
+    if before and "active" not in owner:
+        raise ValueError("missing before.active")
+    piece = owner.get("active")
+    if piece is None:
+        return
+    if not isinstance(piece, dict):
+        raise ValueError("active must be an object or null")
+    if piece.get("kind") not in ("i", "o", "t", "s", "z", "j", "l"):
+        raise ValueError("invalid active.kind")
+    if piece.get("rotation") not in ("north", "east", "south", "west"):
+        raise ValueError("invalid active.rotation")
+    for key in ("x", "y"):
+        value = piece.get(key)
+        if type(value) is not int or not -128 <= value <= 127:
+            raise ValueError(f"invalid active.{key}")
 
 
 def validate_reply(message: dict[str, Any]) -> None:
@@ -73,8 +99,10 @@ def validate_reply(message: dict[str, Any]) -> None:
             raise ValueError("invalid ack status or correlation")
         if ("state_hash" in message) != ("applied_step" in message):
             raise ValueError("applied_step and state_hash must occur together")
-        if "before" in message and "applied_step" not in message:
-            raise ValueError("control ack cannot carry before")
+        if "before" in message:
+            if "applied_step" not in message or not isinstance(message["before"], dict):
+                raise ValueError("before requires an applied ack and a pose object")
+            validate_pose(message["before"], before=True)
     if kind in ("ack", "observation") and "state_hash" in message:
         digest = message["state_hash"]
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{16}", digest):
@@ -126,10 +154,8 @@ class AdapterClient:
             raise RuntimeError("adapter message is not a JSON object")
         validate_reply(message)
         if message.get("type") == "observation":
-            if self.expect_active_id:
-                token = message.get("active_id")
-                if type(token) is not int or not 0 <= token <= 0xFFFFFFFF:
-                    raise RuntimeError("missing or invalid active_id")
+            if self.expect_active_id and "active_id" not in message:
+                raise RuntimeError("missing negotiated active_id")
             if message["seq"] <= self.last_seq or message["logical_step"] < self.last_step:
                 raise RuntimeError("stale observation")
             self.last_seq = message["seq"]
@@ -205,6 +231,7 @@ def validate_observation(message: dict[str, Any]) -> None:
     missing = sorted(required.difference(message))
     if missing:
         raise RuntimeError(f"observation missing fields: {missing}")
+    validate_pose(message, before=False)
     if message["playable"] and (message["paused"] or message["game_over"] or not isinstance(message.get("active"), dict)):
         raise RuntimeError("inconsistent playable observation")
     board = message["board"]
@@ -359,9 +386,7 @@ def verify_actions(args: argparse.Namespace) -> None:
         client.send(dict(command(3, ["hardDrop"]), precondition=guard, include_before=True))
         ack = client.wait_for(lambda m: m["type"] == "ack" and m["seq"] == 3)
         before = ack["before"]
-        if (not isinstance(before["active"], dict)
-                or not {"x", "y", "rotation", "kind"} <= before["active"].keys()
-                or any(before[key] != value for key, value in identity.items())):
+        if before["active"] is None or any(before[key] != value for key, value in identity.items()):
             raise RuntimeError(f"wrong pre-action identity: {ack}")
         client.send(dict(command(4, ["hardDrop"]), precondition=identity))
         step = expect_rejection(client, 4, "active_id_mismatch", ack["applied_step"])

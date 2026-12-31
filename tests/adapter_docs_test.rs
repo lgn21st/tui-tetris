@@ -68,20 +68,12 @@ fn protocol_schema_is_standalone_and_matches_core_contract() {
         "the portable schema must not prescribe a local promotion policy"
     );
 
-    let strict_v3_semver = concat!(
-        "^3\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)",
-        "(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)",
-        "(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?",
-        "(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
-    );
-    assert_eq!(
-        schema["definitions"]["hello"]["properties"]["protocol_version"]["pattern"],
-        strict_v3_semver
-    );
-    assert_eq!(
-        schema["definitions"]["welcome"]["properties"]["protocol_version"]["pattern"],
-        strict_v3_semver
-    );
+    for kind in ["hello", "welcome"] {
+        assert_eq!(
+            schema["definitions"][kind]["properties"]["protocol_version"]["$ref"],
+            "#/definitions/protocol_version"
+        );
+    }
 
     let welcome_required = schema["definitions"]["welcome"]["required"]
         .as_array()

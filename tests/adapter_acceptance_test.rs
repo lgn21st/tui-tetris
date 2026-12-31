@@ -1747,3 +1747,28 @@ fn seeded_fixed_steps_reproduce_snapshots_events_and_command_outcomes() {
     assert_eq!(failures, 8);
     assert_eq!(locks, 24);
 }
+
+#[tokio::test]
+async fn handshake_uses_shared_version_vectors() {
+    let (server, addr, _rx, _tx) = spawn_server(support::server_config(), 8).await;
+    for line in include_str!("../protocol/adapter/conformance/versions.jsonl").lines() {
+        let case: serde_json::Value = serde_json::from_str(line).unwrap();
+        let version = case["version"].as_str().unwrap();
+        let mut hello = create_hello(1, "versions", version);
+        hello.requested.stream_observations = false;
+        let (mut lines, mut writer) = support::connect(addr).await;
+        support::write_json_line(&mut writer, &hello).await;
+        let reply = read_json_line(&mut lines).await;
+        assert_eq!(reply["seq"], 1, "{line}");
+        if case["valid"].as_bool().unwrap() {
+            assert_eq!(reply["type"], "welcome", "{line}");
+            assert_eq!(
+                reply["protocol_version"],
+                tetris_adapter_protocol::protocol::PROTOCOL_VERSION
+            );
+        } else {
+            assert_eq!(reply["code"], "protocol_mismatch", "{line}");
+        }
+    }
+    server.abort();
+}

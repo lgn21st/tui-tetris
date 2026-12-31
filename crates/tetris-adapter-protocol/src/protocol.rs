@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.6.1";
+pub const PROTOCOL_VERSION: &str = "3.6.2";
 
 mod version;
 pub use version::is_compatible_protocol_version;
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.6.1");
+        assert_eq!(PROTOCOL_VERSION, "3.6.2");
     }
     use tetris_core::types::CoreLastEvent;
 

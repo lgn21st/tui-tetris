@@ -1162,7 +1162,7 @@ fn automatic_top_out_flushes_even_with_initial_request_pending() {
     let hello = serde_json::to_string(&create_hello(1, "drain", "3.2.1")).unwrap();
     writeln!(socket, "{hello}").unwrap();
     let mut reader = std::io::BufReader::new(socket);
-    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.6.1");
+    assert_eq!(read_std_json_line(&mut reader)["protocol_version"], "3.6.2");
     // Advance gravity alone. Leave the hello request queued and suppress broadcasts.
     for _ in 0..50_000 {
         tui_tetris::runtime::advance(&mut session, &mut schedule, std::iter::empty(), &[], false);
@@ -1287,7 +1287,7 @@ async fn guarded_tcp_batch_checks_each_pose_and_acks_blocked_movement() {
     use serde_json::json;
     let (server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
     let (mut lines, mut writer) = support::connect(addr).await;
-    let mut hello = create_hello(1, "guards", "3.6.1");
+    let mut hello = create_hello(1, "guards", "3.6.2");
     hello.requested.stream_observations = false;
     support::write_json_line(&mut writer, &hello).await;
     let welcome = read_json_line(&mut lines).await;

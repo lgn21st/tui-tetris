@@ -1,5 +1,16 @@
 # Adapter Protocol Changelog
 
+## 3.6.2
+
+- Validate both IDs and the full active piece in online pre-action ACK
+  checks. Apply the same piece checks to observations. Preserve explicit
+  null when no active piece exists.
+- Match 3.x version components as text without a machine integer limit.
+  Reject whitespace, including a trailing newline. Use the same version
+  vectors for hello, welcome and TCP handshake tests.
+- No changes to message shapes, capabilities, error codes or gameplay.
+  Existing numeric JSON fields retain their declared ranges.
+
 ## 3.6.1
 
 - Clarify compatible mode sets, promotion policies, ACK correlation,

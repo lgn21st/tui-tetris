@@ -27,25 +27,15 @@ pub fn is_compatible_protocol_version(version: &str) -> bool {
         None => base,
     };
 
+    // These are text identifiers. Compatibility needs no numeric conversion.
     let mut components = core.split('.');
-    let mut parse_numeric = || {
-        let value = components.next()?;
-        if value.is_empty()
-            || !value.bytes().all(|byte| byte.is_ascii_digit())
-            || (value.len() > 1 && value.starts_with('0'))
-        {
-            return None;
-        }
-        value.parse::<u64>().ok()
+    let valid_number = |value: &str| {
+        !value.is_empty()
+            && (value.len() == 1 || !value.starts_with('0'))
+            && value.bytes().all(|byte| byte.is_ascii_digit())
     };
-    let Some(major) = parse_numeric() else {
-        return false;
-    };
-    let Some(_minor) = parse_numeric() else {
-        return false;
-    };
-    let Some(_patch) = parse_numeric() else {
-        return false;
-    };
-    major == 3 && components.next().is_none()
+    components.next() == Some("3")
+        && components.next().is_some_and(valid_number)
+        && components.next().is_some_and(valid_number)
+        && components.next().is_none()
 }
