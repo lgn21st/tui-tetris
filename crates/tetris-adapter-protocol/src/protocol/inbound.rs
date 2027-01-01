@@ -1,24 +1,5 @@
+use super::wire::{object, optional_object, present, string_enum};
 use super::{ArrayVec, Deserialize, RotationLower, Serialize};
-// Serde also accepts externally tagged objects for unit variants. Wire
-// discriminants must be strings, including JSON-escaped spellings.
-pub(super) fn string_enum<'de, D, T>(d: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned,
-{
-    struct Name<T>(std::marker::PhantomData<T>);
-    impl<'de, T: serde::de::DeserializeOwned> serde::de::Visitor<'de> for Name<T> {
-        type Value = T;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a string enum name")
-        }
-        fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<T, E> {
-            T::deserialize(serde::de::value::StrDeserializer::new(name))
-        }
-    }
-    d.deserialize_str(Name(std::marker::PhantomData))
-}
-
 // ============== Client -> Game Messages ==============
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -253,37 +234,6 @@ fn guard_rotation<'de, D: serde::Deserializer<'de>>(
 enum CommandTag {
     #[serde(rename = "command")]
     Command,
-}
-
-// Serde structs also accept positional sequences. The wire format only
-// permits objects here. Delegate field decoding without building a JSON tree.
-pub(super) fn object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<T, D::Error> {
-    struct Object<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
-        type Value = T;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a JSON object")
-        }
-        fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
-            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-        }
-    }
-    d.deserialize_map(Object(std::marker::PhantomData))
-}
-
-pub(super) fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    object(d).map(Some)
-}
-
-/// An omitted field is optional. A present field cannot be null.
-pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -19,7 +19,7 @@ fn event(lines: u32) -> TransitionEvent {
 
 #[test]
 fn v3_observation_exposes_logical_step_and_all_events() {
-    assert_eq!(PROTOCOL_VERSION, "3.6.3");
+    assert_eq!(PROTOCOL_VERSION, "3.6.4");
     let mut game = GameState::new(3);
     game.start();
     let observation = build_observation(8, 21, &game.snapshot(), &[event(1), event(2)]);
@@ -165,6 +165,19 @@ fn strict_server_replies_and_escaped_hashes() {
         assert!(
             serde_json::from_str::<ObservationMessage>(&bad.to_string()).is_err(),
             "{key} {raw}"
+        );
+    }
+}
+
+#[test]
+fn error_contract_364() {
+    use tetris_adapter_protocol::protocol::ErrorMessage;
+    for line in include_str!("../protocol/adapter/conformance/errors.jsonl").lines() {
+        let case: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ErrorMessage>(&case["message"].to_string()).is_ok(),
+            case["valid"],
+            "{line}"
         );
     }
 }

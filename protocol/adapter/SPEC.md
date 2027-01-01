@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.6.3
+# Tetris AI Adapter Protocol 3.6.4
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -16,7 +16,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
   apply. For example, `3.6.18446744073709551616` is compatible. Whitespace,
   including a trailing newline, is invalid. These rules concern version
   strings only. JSON integer fields remain bounded as specified in §2.
-- Implementations of this release report `3.6.3` in welcome messages.
+- Implementations of this release report `3.6.4` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -96,6 +96,14 @@ Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
   unchanged, so a client that pins expected gameplay behavior MUST compare
   `ruleset_id` and MUST NOT infer a compatible ruleset from a compatible
   `protocol_version`.
+- For JSON transport, `capabilities.formats` MUST contain `json`.
+  Formats, command modes and feature lists advertise string names. New
+  names may describe additional options without changing existing semantics.
+  Ignore unsupported options when selecting capabilities. Preserve distinct
+  names when checking set equality. Unknown names cannot authorize use of
+  an unknown mode or change the meaning of a known action or piece.
+  A server targeting older closed-enum clients should advertise known names
+  only. The current command modes are `action` and `place`.
 - `capabilities.features` is the legacy union of `features_always` and
   `features_optional`. Compare as sets, independent of order.
 - `command_modes` lists supported modes. An action-only peer is valid.
@@ -113,7 +121,7 @@ downgrade a guarded request to an unguarded one.
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.3","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.4","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
@@ -136,6 +144,12 @@ Example:
   messages omit those two game-state fields. Correlation identifies the request,
   not a distinct intermediate state. Match results to observations by step
   and hash, never by arrival order. An exact-step observation may be skipped.
+- At send time, any observation step or successful game ack step already
+  received on this connection is complete. Both `applied_step` and
+  `decision_step` for the new command MUST exceed that bound. A decision
+  alone does not certify completion. Freeze the bound per request. Later
+  observations may overtake the reply and several outstanding commands may
+  share a step. Do not impose strictly increasing steps across all replies.
 - An unparseable frame MAY produce `error.seq = 0`.
 - Observation sequences form an independent monotonically increasing stream.
 - Clients MUST NOT compare observation sequences with ack/error sequences.
@@ -377,7 +391,10 @@ Data invariants:
   transition, in causal order. It is never null. Retention beyond four events
   is implementation-defined. At capacity the list cannot establish the total
   number of locks. Repeated snapshots of a step do not imply new events.
-- Clients SHOULD accept optional fields as either omitted or explicit null.
+- Omission and null are independent. Accept omitted or null `hold` and
+  `ghost_y`, and omitted or null `active` only when not playable.
+  `active_id` may be omitted only without either identity capability.
+  When present it MUST be an unsigned 32-bit integer, never null.
 - `board_id` changes only when locked board cells change.
 - `state_hash` is an opaque 16-character lowercase hexadecimal digest.
   Check the decoded JSON string. Escapes are allowed and whitespace
@@ -431,7 +448,8 @@ Example:
 - Resource exhaustion MUST remain isolated from unrelated clients and the
   authoritative game loop.
 - A full inbound command queue returns `backpressure` without applying the
-  command and SHOULD include positive `retry_after_ms`.
+  command and SHOULD include `retry_after_ms`. When present on any error
+  this field MUST be a positive unsigned 64-bit integer.
 
 ### 9.1 Orderly shutdown
 

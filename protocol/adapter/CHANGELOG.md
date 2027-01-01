@@ -1,5 +1,17 @@
 # Adapter Protocol Changelog
 
+## 3.6.4
+
+- Check game replies against steps completed before sending. Check observation
+  order and same-step hashes before replacing a pending observer frame.
+- Verify assigned roles, error field combinations and positive retry delays.
+  Separate live checkpoint comparisons from controlled determinism tests.
+- JSON welcomes must advertise `json`. Empty or non-JSON-only format lists
+  previously passed validation. Allow additional capability names and compare
+  the full feature union. Older strict readers may reject unfamiliar names.
+- Clarify observation omission and null rules. No new messages, error codes
+  or gameplay changes. The reference server advertises the same capabilities.
+
 ## 3.6.3
 
 - Share Draft 7 validation across the online and offline tools. Check

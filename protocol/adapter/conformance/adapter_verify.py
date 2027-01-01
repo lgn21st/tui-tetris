@@ -2,7 +2,7 @@
 # /// script
 # dependencies = ["jsonschema>=4.18,<5"]
 # ///
-"""Conformance client for Tetris AI Adapter Protocol 3.6.3."""
+"""Conformance client for Tetris AI Adapter Protocol 3.6.4."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ if __name__ == "__main__" and importlib.util.find_spec("jsonschema") is None:
 
 from jsonschema import Draft7Validator
 
-PROTOCOL_VERSION = "3.6.3"
+PROTOCOL_VERSION = "3.6.4"
 
 
 def unique_object(pairs):
@@ -101,11 +101,12 @@ class AdapterClient:
         self.sock.settimeout(timeout)
         self.reader = self.sock.makefile("rb")
         self.timeout = timeout
-        self.welcomed = False
+        self.role = None
         self.pending = None
         self.hashes: dict[int, str] = {}
         self.last_seq = -1
         self.last_step = -1
+        self.last_applied = -1
         self.latest = None
         self.expect_active_id = False
         self.command_modes: list[str] = []
@@ -115,11 +116,14 @@ class AdapterClient:
         self.sock.close()
 
     def send(self, message: dict[str, Any]) -> None:
+        if message["type"] == "command" and self.role != "controller":
+            raise RuntimeError("game commands require controller authority")
         if message["type"] == "command" and message["mode"] not in self.command_modes:
             raise RuntimeError(f"server does not advertise {message['mode']} mode")
         if self.pending is not None:
             raise RuntimeError("probe supports one outstanding request")
-        self.pending = message
+        # Freeze the bound before intervening observations can advance it.
+        self.pending = (message, max(self.last_step, self.last_applied))
         payload = json.dumps(message, separators=(",", ":")) + "\n"
         self.sock.sendall(payload.encode("utf-8"))
 
@@ -134,18 +138,30 @@ class AdapterClient:
             raise RuntimeError("adapter message is not a JSON object")
         validate_reply(message)
         kind = message["type"]
-        if not self.welcomed and kind not in ("welcome", "error"):
+        if self.role is None and kind not in ("welcome", "error"):
             raise ValueError("reply before welcome")
         if kind != "observation":
-            request = self.pending
-            if request is None or message["seq"] != request["seq"]:
+            if self.pending is None:
+                raise ValueError("unsolicited reply")
+            request, completed = self.pending
+            if message["seq"] != request["seq"]:
                 raise ValueError("unsolicited or miscorrelated reply")
             if kind == "welcome":
-                if self.welcomed or request["type"] != "hello":
+                if self.role is not None or request["type"] != "hello":
                     raise ValueError("unexpected welcome")
-                self.welcomed = True
+                self.role = message["role"]
             elif kind == "ack":
                 check_ack(request, message)
+                if request["type"] == "control":
+                    self.role = "controller" if request["action"] == "claim" else "observer"
+            if kind == "error" and "decision_step" in message and "precondition" not in request:
+                raise ValueError("guard rejection for unguarded request")
+            if kind in ("ack", "error"):
+                step = message.get("applied_step" if kind == "ack" else "decision_step")
+                if step is not None and step <= completed:
+                    raise ValueError(f"result at {step} refers to a step already completed at send")
+                if kind == "ack" and step is not None:
+                    self.last_applied = step
             self.pending = None
         if kind == "observation":
             if self.expect_active_id and "active_id" not in message:
@@ -160,12 +176,12 @@ class AdapterClient:
             digest = message["state_hash"]
             if self.hashes.setdefault(step, digest) != digest:
                 raise ValueError(f"conflicting state hashes at step {step}")
-            # No earlier ack can arrive after the single outstanding request
-            # settles. Keep future ack hashes until observations catch up.
-            if self.pending is None:
-                self.hashes = {k: v for k, v in self.hashes.items() if k >= self.last_step}
-            if len(self.hashes) > 256:
-                raise RuntimeError("probe exceeded pending step history")
+        # Retain observations while a game reply is outstanding. After any
+        # result (including an error), only the latest and future hashes matter.
+        if self.pending is None or self.pending[0]["type"] != "command":
+            self.hashes = {k: v for k, v in self.hashes.items() if k >= self.last_step}
+        if len(self.hashes) > 256:
+            raise RuntimeError("probe exceeded pending step history")
         return message
 
     def wait_for(self, predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
@@ -197,9 +213,8 @@ class AdapterClient:
         welcome = self.wait_for(lambda message: message.get("type") == "welcome")
         if welcome.get("seq") != 1 or welcome.get("protocol_version") != PROTOCOL_VERSION:
             raise RuntimeError("wrong welcome sequence or protocol release")
-        ruleset_id = welcome.get("ruleset_id")
-        if not isinstance(ruleset_id, str) or not ruleset_id:
-            raise RuntimeError(f"welcome is missing a non-empty ruleset_id: {welcome}")
+        if role != "auto" and welcome["role"] != role:
+            raise RuntimeError(f"probe requires {role}, assigned {welcome['role']}")
         caps = welcome["capabilities"]
         self.command_modes = caps["command_modes"]
         self.expect_active_id = any(caps.get(key) is True for key in ("action_precondition", "include_before"))
@@ -229,9 +244,7 @@ def command(seq: int, actions: list[str], seed: int | None = None) -> dict[str, 
 def verify_ready(args: argparse.Namespace) -> None:
     client = AdapterClient(args.host, args.port, args.timeout)
     try:
-        welcome, observation = client.hello(role="observer", stream=True)
-        if welcome.get("role") != "observer":
-            raise RuntimeError(f"observer role was not preserved: {welcome}")
+        _, observation = client.hello(role="observer", stream=True)
         assert observation is not None
     finally:
         client.close()
@@ -240,13 +253,9 @@ def verify_ready(args: argparse.Namespace) -> None:
 def verify_claim(args: argparse.Namespace) -> None:
     client = AdapterClient(args.host, args.port, args.timeout)
     try:
-        welcome, _ = client.hello(role="controller", stream=False)
-        if welcome.get("role") != "controller":
-            raise RuntimeError(f"controller was not assigned: {welcome}")
+        client.hello(role="controller", stream=False)
         client.send({"type": "control", "seq": 2, "ts": now_ms(), "action": "claim"})
-        ack = client.wait_for(lambda message: message.get("type") == "ack" and message.get("seq") == 2)
-        if "applied_step" in ack:
-            raise RuntimeError("invalid control ack")
+        client.wait_for(lambda message: message["type"] == "ack")
     finally:
         client.close()
 
@@ -262,8 +271,6 @@ def apply_and_observe(client: AdapterClient, request: dict[str, Any],
         if message.get("type") == "error":
             raise RuntimeError(f"command failed: {message}")
         if message.get("type") == "ack":
-            if message.get("seq") != request["seq"] or "applied_step" not in message:
-                raise RuntimeError(f"invalid command ack: {message}")
             ack = message
         if message.get("type") == "observation":
             observation = message if matches(message) else None
@@ -287,10 +294,10 @@ def checkpoint(obs: dict[str, Any]) -> dict[str, Any]:
     return {key: obs.get(key) for key in fields}
 
 
-def collect_signature(args: argparse.Namespace, seed: int, pieces: int) -> list[dict[str, Any]]:
+def collect_signature(args: argparse.Namespace, seed: int, pieces: int) -> tuple[str, list[dict[str, Any]]]:
     client = AdapterClient(args.host, args.port, args.timeout)
     try:
-        _, baseline = client.hello(role="controller", stream=True)
+        welcome, baseline = client.hello(role="controller", stream=True)
         assert baseline is not None
         current = restart_episode(client, baseline, seed)
         signature = [checkpoint(current)]
@@ -303,7 +310,7 @@ def collect_signature(args: argparse.Namespace, seed: int, pieces: int) -> list[
                 lambda obs: obs["episode_id"] == episode and (obs["game_over"] or obs["piece_id"] != piece),
             )
             signature.append(checkpoint(current))
-        return signature
+        return welcome["ruleset_id"], signature
     finally:
         client.close()
 
@@ -319,22 +326,24 @@ def verify_restart(args: argparse.Namespace) -> None:
 
 
 def verify_determinism(args: argparse.Namespace) -> None:
-    first = collect_signature(args, args.seed, args.pieces)
+    rules, first = collect_signature(args, args.seed, args.pieces)
     time.sleep(0.05)
-    second = collect_signature(args, args.seed, args.pieces)
+    other_rules, second = collect_signature(args, args.seed, args.pieces)
+    if rules != other_rules:
+        raise RuntimeError("incomparable checkpoints: ruleset changed between runs")
     if first != second:
         index = next((i for i, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
-        raise RuntimeError(f"seeded gameplay differs at checkpoint {index}")
+        raise RuntimeError(f"live checkpoint {index} differs; reproduce with identical application steps and ticks")
 
 
-def expect_rejection(client: AdapterClient, seq: int, reason: str, minimum_step: int) -> int:
+def expect_rejection(client: AdapterClient, seq: int, reason: str) -> int:
     deadline = time.monotonic() + client.timeout
     while time.monotonic() < deadline:
         reply = client.read()
         if reply["type"] == "observation":
             continue
         if (reply["type"] != "error" or reply["seq"] != seq
-                or reply.get("reason") != reason or reply["decision_step"] < minimum_step):
+                or reply.get("reason") != reason):
             raise RuntimeError(f"invalid guard rejection: {reply}")
         return reply["decision_step"]
     raise TimeoutError(f"missing rejection for command {seq}")
@@ -354,9 +363,9 @@ def verify_actions(args: argparse.Namespace) -> None:
         if caps.get("action_y_range") is True:
             guard["y_range"] = {"min": current["active"]["y"], "max": 127}
         client.send(dict(command(3, ["hardDrop"]), precondition=guard, include_before=True))
-        ack = client.wait_for(lambda m: m["type"] == "ack" and m["seq"] == 3)
+        client.wait_for(lambda m: m["type"] == "ack")
         client.send(dict(command(4, ["hardDrop"]), precondition=identity))
-        step = expect_rejection(client, 4, "active_id_mismatch", ack["applied_step"])
+        step = expect_rejection(client, 4, "active_id_mismatch")
         # A sufficiently fresh snapshot may already have arrived.
         fresh = client.latest
         if fresh is None or fresh["logical_step"] < step:
@@ -367,7 +376,7 @@ def verify_actions(args: argparse.Namespace) -> None:
             new_guard = {key: fresh[key] for key in identity}
             new_guard["y_range"] = {"min": -128, "max": -128}
             client.send(dict(command(5, []), precondition=new_guard))
-            expect_rejection(client, 5, "y_mismatch", fresh["logical_step"])
+            expect_rejection(client, 5, "y_mismatch")
     finally:
         client.close()
 

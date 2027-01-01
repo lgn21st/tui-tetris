@@ -83,7 +83,7 @@ for line in (root / "conformance/integer-frames.tsv").read_text().splitlines():
         accepted = False
     if accepted != (expected == "valid"):
         raise ValueError(f"integer wire mismatch: {raw}")
-for name in ("commands.jsonl", "welcomes.jsonl"):
+for name in ("commands.jsonl", "welcomes.jsonl", "errors.jsonl"):
     for line in (root / "conformance" / name).read_text().splitlines():
         case = load_frame(line)
         if valid_frame(case["message"]) != case["valid"]:

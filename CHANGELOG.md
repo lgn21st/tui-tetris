@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.6.4 checks causal reply ordering, observation consistency,
+  controller assignment and error fields. JSON welcomes require JSON support.
+  Rust capability enums retain extension strings and no longer implement Copy.
+
 - Adapter Protocol 3.6.3 aligns Rust and Python reception, checks command
   outcomes against observed steps, and rejects misplaced place parameters.
   The live conformance client uses the same jsonschema dependency as the

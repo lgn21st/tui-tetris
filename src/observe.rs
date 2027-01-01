@@ -149,10 +149,19 @@ pub fn connect_observer(config: &ObserveConfig) -> Result<Observer> {
                         if !welcomed {
                             break Signal::Error("observe: snapshot before welcome".into());
                         }
-                        if last_observation.is_some_and(|seq| obs.seq <= seq) {
-                            continue;
+                        if let Some((seq, step, hash)) = last_observation {
+                            if obs.seq <= seq {
+                                continue;
+                            }
+                            if obs.logical_step < step
+                                || (obs.logical_step == step && obs.state_hash != hash)
+                            {
+                                break Signal::Error(
+                                    "observe: inconsistent logical step or hash".into(),
+                                );
+                            }
                         }
-                        last_observation = Some(obs.seq);
+                        last_observation = Some((obs.seq, obs.logical_step, obs.state_hash));
                         if slot.lock().unwrap().replace(obs).is_some() {
                             continue;
                         }
@@ -450,15 +459,17 @@ fn decode_server_line(line: &str, require_active_id: &mut bool) -> Option<Observ
             ))),
         },
         "error" => {
-            let code = value
-                .get("code")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown");
-            let msg = value.get("message").and_then(|v| v.as_str()).unwrap_or("");
-            Some(ObserveEvent::Error(format!(
-                "observe: server error {} {}",
-                code, msg
-            )))
+            use tetris_adapter_protocol::protocol::ErrorMessage;
+            Some(ObserveEvent::Error(
+                match serde_json::from_str::<ErrorMessage>(line) {
+                    Ok(error) => format!(
+                        "observe: server error {} {}",
+                        value["code"].as_str().unwrap_or_default(),
+                        error.message
+                    ),
+                    Err(e) => format!("observe: invalid error message: {e}"),
+                },
+            ))
         }
         _ => None,
     }
@@ -727,6 +738,43 @@ mod lifecycle {
                 ObserveEvent::Welcome => assert_eq!(case["valid"], true, "{line}"),
                 ObserveEvent::Error(_) => assert_eq!(case["valid"], false, "{line}"),
                 _ => panic!("expected a handshake result for {line}"),
+            }
+        }
+    }
+
+    #[test]
+    fn observer_rejects_inconsistent_steps_before_coalescing() {
+        for step in [9, 10] {
+            let (listener, config) = pair();
+            let rx = connect_observer(&config).unwrap();
+            let mut peer = listener.accept().unwrap().0;
+            writeln!(peer, "{}", test_welcome()).unwrap();
+            let session = tetris_session::engine::session::SessionRuntime::new(1);
+            let mut obs = tetris_adapter::adapter::observation::build_observation(
+                1,
+                10,
+                session.snapshot(),
+                &[],
+            );
+            for seq in 1..=3 {
+                obs.seq = seq;
+                if seq == 3 {
+                    obs.logical_step = step;
+                    obs.state_hash.0 ^= 1;
+                }
+                writeln!(peer, "{}", serde_json::to_string(&obs).unwrap()).unwrap();
+            }
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            loop {
+                match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                    ObserveEvent::Welcome => (),
+                    ObserveEvent::Observation(o) => assert!(o.seq < 3),
+                    ObserveEvent::Error(e) => {
+                        assert!(e.contains("step"), "{e}");
+                        break;
+                    }
+                    ObserveEvent::Closed => panic!("invalid step accepted"),
+                }
             }
         }
     }

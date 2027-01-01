@@ -8,44 +8,15 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.6.3";
+pub const PROTOCOL_VERSION: &str = "3.6.4";
 
 mod version;
 pub use version::is_compatible_protocol_version;
 mod inbound;
 pub use inbound::*;
 
-// Use the same JSON-only representations in both directions. Serde also
-// accepts positional structs and externally tagged unit enums by default.
-use inbound::{object, optional_object, present, string_enum};
-
-#[derive(Deserialize)]
-#[serde(bound(deserialize = "T: serde::de::DeserializeOwned"))]
-struct Name<T>(#[serde(deserialize_with = "string_enum")] T);
-
-fn names<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
-    d: D,
-) -> Result<Vec<T>, D::Error> {
-    Ok(Vec::<Name<T>>::deserialize(d)?
-        .into_iter()
-        .map(|n| n.0)
-        .collect())
-}
-
-fn nullable_name<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    Ok(Option::<Name<T>>::deserialize(d)?.map(|n| n.0))
-}
-
-#[derive(Deserialize)]
-struct Object<T>(
-    #[serde(
-        deserialize_with = "object",
-        bound(deserialize = "T: Deserialize<'de>")
-    )]
-    T,
-);
+mod wire;
+use wire::{Object, names, object, optional_object, present, string_enum};
 
 fn nullable_piece<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -164,7 +135,8 @@ pub struct ServerCapabilities {
 
 impl ServerCapabilities {
     pub fn is_consistent(&self) -> bool {
-        if self.control_policy.promotion_order.is_empty()
+        if !self.formats.contains(&CapabilityFormat::Json)
+            || self.control_policy.promotion_order.is_empty()
             || (self.action_y_range && !self.action_precondition)
         {
             return false;
@@ -181,21 +153,27 @@ pub struct ControlPolicy {
     pub promotion_order: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CapabilityFormat {
     #[serde(rename = "json")]
     Json,
+    /// Preserved for feature-set comparison, never selected implicitly.
+    #[serde(untagged)]
+    Extension(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CapabilityCommandMode {
     #[serde(rename = "action")]
     Action,
     #[serde(rename = "place")]
     Place,
+    /// Preserved for feature-set comparison, never selected implicitly.
+    #[serde(untagged)]
+    Extension(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CapabilityFeature {
     #[serde(rename = "hold")]
     Hold,
@@ -223,6 +201,9 @@ pub enum CapabilityFeature {
     Combo,
     #[serde(rename = "back_to_back")]
     BackToBack,
+    /// Preserved for feature-set comparison, never selected implicitly.
+    #[serde(untagged)]
+    Extension(String),
 }
 
 /// Acknowledgment for command receipt
@@ -316,6 +297,7 @@ pub enum GuardReason {
 
 /// Error message
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "ErrorFields")]
 pub struct ErrorMessage {
     #[serde(rename = "type")]
     pub msg_type: ErrorType,
@@ -329,6 +311,54 @@ pub struct ErrorMessage {
     pub decision_step: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<GuardReason>,
+}
+
+#[derive(Deserialize)]
+struct ErrorFields {
+    #[serde(rename = "type", deserialize_with = "string_enum")]
+    msg_type: ErrorType,
+    seq: u64,
+    ts: u64,
+    #[serde(deserialize_with = "string_enum")]
+    code: ErrorCode,
+    message: String,
+    #[serde(default, deserialize_with = "present")]
+    retry_after_ms: Option<std::num::NonZeroU64>,
+    #[serde(default, deserialize_with = "present")]
+    decision_step: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
+    reason: Option<wire::Name<GuardReason>>,
+    #[serde(
+        default,
+        rename = "before",
+        alias = "applied_step",
+        alias = "state_hash",
+        deserialize_with = "present"
+    )]
+    forbidden: Option<serde::de::IgnoredAny>,
+}
+
+impl TryFrom<ErrorFields> for ErrorMessage {
+    type Error = &'static str;
+    fn try_from(f: ErrorFields) -> Result<Self, Self::Error> {
+        let guard = f.code == ErrorCode::PreconditionFailed;
+        if f.forbidden.is_some()
+            || guard != f.decision_step.is_some()
+            || guard != f.reason.is_some()
+        {
+            return Err("inconsistent error fields");
+        }
+        Ok(Self {
+            msg_type: f.msg_type,
+            seq: f.seq,
+            ts: f.ts,
+            code: f.code,
+            message: f.message,
+            retry_after_ms: f.retry_after_ms.map(u64::from),
+            decision_step: f.decision_step,
+            reason: f.reason.map(|n| n.0),
+        })
+    }
 }
 
 mod observation;
@@ -396,7 +426,7 @@ pub fn create_welcome(
             features: features_always
                 .iter()
                 .chain(&features_optional)
-                .copied()
+                .cloned()
                 .collect(),
             features_always,
             features_optional,
@@ -473,7 +503,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.6.3");
+        assert_eq!(PROTOCOL_VERSION, "3.6.4");
     }
     use tetris_core::types::CoreLastEvent;
 

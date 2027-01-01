@@ -1,5 +1,6 @@
 //! Observation wire types and deterministic conversions.
-use super::{Name, Object, nullable_name, nullable_piece, object, present, string_enum};
+use super::nullable_piece;
+use super::wire::{Name, Object, nullable_name, object, present, string_enum};
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 use tetris_core::types::{CoreLastEvent, PieceKind, Rotation, TSpinKind};

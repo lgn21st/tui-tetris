@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "Validate integer tokens on raw JSON before schema validation. See SPEC section 2 and conformance/integer-frames.tsv.",
-  "title": "Tetris AI Adapter Protocol 3.6.3",
+  "title": "Tetris AI Adapter Protocol 3.6.4",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -29,14 +29,15 @@
       "properties": {
         "formats": {
           "type": "array",
-          "items": { "type": "string", "enum": ["json"] }
+          "contains": { "const": "json" },
+          "items": { "type": "string" }
         },
         "action_precondition": { "type": "boolean" },
         "action_y_range": { "type": "boolean" },
         "include_before": { "type": "boolean" },
         "command_modes": {
           "type": "array",
-          "items": { "type": "string", "enum": ["action", "place"] }
+          "items": { "type": "string" }
         },
         "features": {
           "type": "array",
@@ -73,7 +74,7 @@
     },
     "capability_feature": {
       "type": "string",
-      "enum": [
+      "examples": [
         "hold",
         "next",
         "next_queue",

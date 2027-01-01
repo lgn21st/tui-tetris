@@ -14,6 +14,7 @@ recorded in `VERSION`; the current release notes are in `CHANGELOG.md`.
 - `conformance/integer-frames.tsv`: expected validity, a tab, then raw JSON.
   Parse the bytes after the tab directly. Re-encoding can erase spelling
   differences. Use the bundled checker alongside Draft 7 for captures.
+- `conformance/errors.jsonl`: shared error shape and guard diagnostic vectors.
 - `conformance/commands.jsonl`: shared positive and negative command vectors.
 - `conformance/versions.jsonl`: expected 3.x compatibility for version strings
   in hello and welcome. The live release probe still checks the exact release.
@@ -70,7 +71,12 @@ The `actions` check exercises height acceptance and rejection when
 `action_precondition` and `include_before`. For adapters without these extensions,
 run the other supported checks individually. The restart, actions and determinism
 checks require action mode. A place-only peer can run ready and claim.
-The determinism check compares persistent state at piece boundaries.
+The probe checks explicitly requested roles before sending gameplay commands.
+With `auto`, it uses the assigned role. A controller request can legitimately yield an
+observer on a busy server. The `determinism` command compares persistent
+checkpoints at piece boundaries within one ruleset. Network scheduling,
+gravity and coalescing can change the sampled states. Investigate a difference
+by replaying identical inputs at identical ticks under a controlled clock.
 `--pieces N` requests N hard drops per run or stops at game over. The initial
 checkpoint is separate. Exact timers, events and
 hashes across runs require a controlled logical clock. Passing it does not constitute full protocol conformance.

@@ -1,6 +1,6 @@
 # AI Adapter Documentation
 
-tui-tetris implements Tetris AI Adapter Protocol 3.6.3.
+tui-tetris implements Tetris AI Adapter Protocol 3.6.4.
 
 ## Shared current protocol
 

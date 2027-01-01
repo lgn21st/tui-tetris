@@ -1,0 +1,14 @@
+{"valid":true,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed"}}
+{"valid":true,"message":{"type":"error","seq":2,"ts":0,"code":"backpressure","message":"failed","retry_after_ms":1}}
+{"valid":true,"message":{"type":"error","seq":2,"ts":0,"code":"precondition_failed","message":"failed","decision_step":1,"reason":"no_active"}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"precondition_failed","message":"failed"}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"precondition_failed","message":"failed","decision_step":1}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"precondition_failed","message":"failed","reason":"no_active"}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"precondition_failed","message":"failed","reason":{"no_active":null},"decision_step":1}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","retry_after_ms":0}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","retry_after_ms":null}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","decision_step":1}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","reason":"no_active"}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","before":null}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","applied_step":0}}
+{"valid":false,"message":{"type":"error","seq":2,"ts":0,"code":"invalid_command","message":"failed","state_hash":"0000000000000000"}}
