@@ -8,7 +8,9 @@ recorded in `VERSION`; the current release notes are in `CHANGELOG.md`.
 - `SPEC.md`: normative, implementation-neutral wire and lifecycle contract.
 - `schema.json`: machine-readable JSON Schema for protocol messages.
 - `profiles/tcp-json-lines.md`: TCP newline-delimited JSON transport profile.
-- `conformance/adapter_verify.py`: selected black-box happy-path checks.
+- `conformance/adapter_verify.py`: online checks using the shared schema,
+  raw decoder, cross-field rules and request context.
+- `conformance/test_client.py`: negative reply and message-order tests.
 - `conformance/integer-frames.tsv`: expected validity, a tab, then raw JSON.
   Parse the bytes after the tab directly. Re-encoding can erase spelling
   differences. Use the bundled checker alongside Draft 7 for captures.
@@ -42,11 +44,19 @@ Canonical source repository:
 
 ## Verification
 
-Start the adapter implementation, then run:
+Both checkers use jsonschema 4.18–4.x. Use uv to resolve the inline
+dependencies. The python3 CLI also delegates to uv if jsonschema is missing.
+Run the client regression tests, then run the live probe against a dedicated
+adapter instance. The probe takes control and restarts the game.
 
 ```bash
-python3 conformance/adapter_verify.py all --host 127.0.0.1 --port 7777
+uv run conformance/test_client.py
+uv run conformance/adapter_verify.py all --host 127.0.0.1 --port 7777
 ```
+
+The probe issues one request at a time and tracks at most 256 outstanding
+step hashes. It stops if the history fills instead of losing conflicting
+evidence. These limits apply only to the probe.
 
 The bundled client checks the exact release in `VERSION`. A general observer
 can accept compatible 3.x peers using their advertised capabilities. In

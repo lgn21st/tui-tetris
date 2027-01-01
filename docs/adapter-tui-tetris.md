@@ -5,7 +5,7 @@ This profile documents tui-tetris behavior for the shared current protocol at
 
 ## Protocol and transport
 
-- Protocol version: `3.6.2`.
+- Protocol version: `3.6.3`.
 - Welcome reports the combined rules and timing profile in `ruleset_id`
   (`guideline-ds-1.1.0+tui-tetris-timing-1.1.0`). Compare it independently
   of the protocol version when evaluating deterministic runs.
@@ -68,6 +68,8 @@ A supplied seed applies to the first restart in its group. Further restarts
 use the current piece queue RNG state. Only the completed step is observed,
 so a later pause or top-out can supersede the playable restart state.
 
+The decoder rejects reserved action fields and `use_hold` nested in place
+before the command enters the queue. Other extension fields remain ignored.
 Place works on a candidate game. After optional hold, try the shorter
 rotation direction first (clockwise on ties), then the other direction
 if rotation failed. From the first successful rotation, move horizontally
@@ -76,6 +78,12 @@ There is no alternate path search after a successful rotation. Commit the
 candidate only on success.
 
 ## Step identity and event limits
+
+- Session steps continue across restart. Successful draws increment
+  `piece_id`, including the draw on empty hold. A nonempty hold swap
+  preserves that counter but changes `active_id`. The per-piece tick count
+  resets for either replacement. It advances with an active piece during
+  line-clear delay and stops when paused or game over.
 
 - A failed `place` leaves game state unchanged. This implementation does not emit `snapshot_required`.
 - The live executor drains up to 32 inbound messages per step. Snapshot
@@ -151,7 +159,9 @@ guarantee a drain.
 
 ## Local verification
 
-The stable local entry point delegates to the current conformance client:
+The local entry point runs the conformance client with jsonschema 4.18–4.x.
+If unavailable in Python, it delegates to uv using the script metadata.
+The first uv run may need network access to cache the dependencies.
 
 ```bash
 python3 scripts/adapter_verify.py all

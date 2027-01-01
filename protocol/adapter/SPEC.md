@@ -1,4 +1,4 @@
-# Tetris AI Adapter Protocol 3.6.2
+# Tetris AI Adapter Protocol 3.6.3
 
 This document is the normative, implementation-neutral contract between a
 Tetris game adapter and an AI client. The key words MUST, MUST NOT, SHOULD,
@@ -16,7 +16,7 @@ by a selected profile such as `profiles/tcp-json-lines.md`.
   apply. For example, `3.6.18446744073709551616` is compatible. Whitespace,
   including a trailing newline, is invalid. These rules concern version
   strings only. JSON integer fields remain bounded as specified in §2.
-- Implementations of this release report `3.6.2` in welcome messages.
+- Implementations of this release report `3.6.3` in welcome messages.
 - `protocol_version` identifies the wire and lifecycle contract only. It does
   not identify gameplay rules; `welcome.ruleset_id` does.
 - Version 3.0.0 intentionally replaces the ambiguous v2 event and ack shapes.
@@ -83,10 +83,13 @@ Example:
 Welcome requires `type`, `seq`, `ts`, `protocol_version`, `ruleset_id`,
 `game_id`, `capabilities`, `client_id`, `role`, and `controller_id`.
 
+- Each successful connection has exactly one welcome, before the first
+  observation or ack. Errors may precede a successful handshake.
 - `welcome.seq` echoes `hello.seq`.
 - `client_id` is stable for the connection and unique among concurrent clients.
 - `role` reports the role assigned at handshake time.
-- `controller_id` is the active controller id or null.
+- `controller_id` is the active controller id or null. It equals
+  `client_id` if and only if the assigned role is controller.
 - `ruleset_id` is the implementation-defined stable identifier of the
   authoritative ruleset and its version, for example `guideline-ds-1.1.0`. It
   MUST be a non-empty string. A ruleset change MAY leave `protocol_version`
@@ -110,16 +113,20 @@ downgrade a guarded request to an unguarded one.
 Example:
 
 ```json
-{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.2","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
+{"type":"welcome","seq":1,"ts":1738291200100,"protocol_version":"3.6.3","ruleset_id":"guideline-ds-1.1.0","client_id":1,"role":"controller","controller_id":1,"game_id":"example-game","capabilities":{"action_precondition":true,"action_y_range":true,"include_before":true,"formats":["json"],"command_modes":["action","place"],"features":["hold","next","next_queue","can_hold","ghost_y","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_always":["next","next_queue","can_hold","board_id","events","logical_step","state_hash","score","timers","combo","back_to_back"],"features_optional":["hold","ghost_y"],"control_policy":{"auto_promote_on_disconnect":true,"promotion_order":"lowest_client_id"}}}
 ```
 
 ## 4. Sequencing and correlation
 
 - After welcome, every command and control `seq` MUST be strictly greater than
   the previous client sequence on that connection.
-- A syntactically valid command or control envelope consumes its sequence
-  before payload validation, authorization and admission. A rejected request
-  must be retried with a new sequence. Nested keys never identify the request.
+- After welcome, a routable non-hello envelope with a larger sequence
+  consumes it before payload validation, authorization and admission.
+  This includes unknown string message types, rejected as `invalid_command`.
+  Malformed envelopes without an unambiguous type and sequence do not
+  advance the counter. Repeated hello is invalid and does not advance it.
+  Retry rejected commands with a new sequence. Nested keys never identify
+  the request.
 - Duplicate or decreasing sequences return `invalid_command` and MUST NOT be
   enqueued or applied.
 - Ack and error `seq` echo the triggering client sequence when available.
@@ -279,6 +286,11 @@ if a verified fresh baseline is required.
 {"type":"command","seq":8,"ts":1730000001300,"mode":"place","place":{"x":3,"rotation":"east","useHold":false}}
 ```
 
+- Within `place`, the names `precondition`, `include_before`, `actions`,
+  `restart` and `use_hold` are reserved. Their presence, even with a null
+  or false value, MUST reject an otherwise valid request with
+  `invalid_command` before dispatch. Use `useHold`. Other extensions do
+  not change placement semantics. Place does not support guards.
 - `place.x` is the tetromino origin, not necessarily the leftmost occupied cell.
 - Apply the requested hold first. A successful placement reaches the
   requested origin x and rotation, then hard drops and locks that piece.
@@ -328,6 +340,16 @@ Required fields:
 
 Data invariants:
 
+- `logical_step` counts completed transitions in this live session,
+  including across restart. It never decreases. Several snapshots may
+  describe the same step. For a given step all reported hashes MUST
+  agree, even if a later step was observed before an ack arrived.
+- A restart changes `episode_id`. Within an episode `piece_id` tracks
+  successful spawns. A hard drop that locks and spawns a successor
+  changes it. Do not require consecutive values or infer hold identity
+  from it. `step_in_piece` counts simulation ticks for the current active
+  instance, resetting on replacement before subsequent ticks. The first
+  snapshot of an instance need not show zero. Neither counter is a guard.
 - Board width is 10 and height is 20.
 - Cell value 0 is empty; values 1 through 7 map to I, O, T, S, Z, J, L.
 - `next_queue` contains exactly five pieces.
@@ -358,6 +380,8 @@ Data invariants:
 - Clients SHOULD accept optional fields as either omitted or explicit null.
 - `board_id` changes only when locked board cells change.
 - `state_hash` is an opaque 16-character lowercase hexadecimal digest.
+  Check the decoded JSON string. Escapes are allowed and whitespace
+  is not part of the digest.
 - Hash equality is meaningful only within the same implementation and ruleset
   version.
 
@@ -454,6 +478,11 @@ Conformance requires evidence for:
 - bounded backpressure and slow-client isolation;
 - reconnect and closed-loop stability;
 - orderly shutdown with pending replies and a slow peer.
+
+Reject pre-welcome observations, duplicate welcomes, contradictory role
+assignments and misplaced place parameters. Test hash equality with both
+delivery orders and a newer snapshot intervening. When `before` was requested,
+its identity and pose must satisfy every supplied guard condition on success.
 
 Test action-only welcome, alternative promotion policies, duplicate members,
 noncanonical integer constants, matching ACK sequences, restart followed by

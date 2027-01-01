@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "Validate integer tokens on raw JSON before schema validation. See SPEC section 2 and conformance/integer-frames.tsv.",
-  "title": "Tetris AI Adapter Protocol 3.6.2",
+  "title": "Tetris AI Adapter Protocol 3.6.3",
   "type": "object",
   "oneOf": [
     { "$ref": "#/definitions/hello" },
@@ -13,6 +13,9 @@
     { "$ref": "#/definitions/error" }
   ],
   "definitions": {
+    "state_hash": {
+      "type": "string", "minLength": 16, "maxLength": 16, "pattern": "^[0-9a-f]{16}$"
+    },
     "protocol_version": {
       "type": "string",
       "$comment": "Reject whitespace explicitly because some regex engines match $ before a final newline.",
@@ -118,6 +121,10 @@
     },
     "place": {
       "type": "object",
+      "not": { "anyOf": [
+        { "required": ["precondition"] }, { "required": ["include_before"] },
+        { "required": ["actions"] }, { "required": ["restart"] }, { "required": ["use_hold"] }
+      ] },
       "properties": {
         "x": { "type": "integer", "minimum": -128, "maximum": 127 },
         "rotation": { "$ref": "#/definitions/rotation" },
@@ -411,10 +418,7 @@
           "maxItems": 4,
           "items": { "$ref": "#/definitions/event" }
         },
-        "state_hash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{16}$"
-        },
+        "state_hash": { "$ref": "#/definitions/state_hash" },
         "score": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "level": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "lines": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
@@ -465,7 +469,7 @@
         "before": { "$ref": "#/definitions/before" },
         "correlation_seq": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
         "applied_step": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
-        "state_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+        "state_hash": { "$ref": "#/definitions/state_hash" }
       },
       "required": ["type", "seq", "ts", "status", "correlation_seq"]
     },

@@ -2,23 +2,23 @@
 # dependencies = ["jsonschema>=4.18,<5"]
 # ///
 """Check shared command vectors, documented examples and optional wire captures."""
-import json
 import sys
 from pathlib import Path
 
 from jsonschema import Draft7Validator
 
-from adapter_verify import GUARD_REASONS, load_frame, validate_reply
+from adapter_verify import GUARD_REASONS, SCHEMA, VALIDATOR as validator, load_frame, validate_reply
 
 
 def valid_frame(message):
-    if not validator.is_valid(message):
-        return False
-    if message["type"] in ("welcome", "observation", "ack", "error"):
+    if isinstance(message, dict) and message.get("type") in ("welcome", "observation", "ack", "error"):
         try:
             validate_reply(message)
-        except (ValueError, RuntimeError):
+        except ValueError:
             return False
+        return True
+    if not validator.is_valid(message):
+        return False
     # Draft 7 cannot compare two sibling fields.
     if message["type"] == "command" and message["mode"] == "action":
         interval = message.get("precondition", {}).get("y_range")
@@ -74,9 +74,7 @@ def check_pose(message):
 
 
 root = Path(__file__).resolve().parents[1]
-schema = json.loads((root / "schema.json").read_text())
-Draft7Validator.check_schema(schema)
-validator = Draft7Validator(schema)
+Draft7Validator.check_schema(SCHEMA)
 for line in (root / "conformance/integer-frames.tsv").read_text().splitlines():
     expected, raw = line.split("\t", 1)
     try:
@@ -95,6 +93,8 @@ for line in (root / "SPEC.md").read_text().splitlines():
         message = load_frame(line)
         if not valid_frame(message):
             raise ValueError(f"invalid example: {message}")
+        if "state_hash" in message:
+            require_invalid_reply({**message, "state_hash": "0" * 16 + "\n"})
         if message["type"] in ("hello", "welcome"):
             for row in (root / "conformance/versions.jsonl").read_text().splitlines():
                 case = load_frame(row)

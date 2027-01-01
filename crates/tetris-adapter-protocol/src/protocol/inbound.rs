@@ -1,7 +1,7 @@
 use super::{ArrayVec, Deserialize, RotationLower, Serialize};
 // Serde also accepts externally tagged objects for unit variants. Wire
 // discriminants must be strings, including JSON-escaped spellings.
-fn string_enum<'de, D, T>(d: D) -> Result<T, D::Error>
+pub(super) fn string_enum<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned,
@@ -257,7 +257,9 @@ enum CommandTag {
 
 // Serde structs also accept positional sequences. The wire format only
 // permits objects here. Delegate field decoding without building a JSON tree.
-fn object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+pub(super) fn object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<T, D::Error> {
     struct Object<T>(std::marker::PhantomData<T>);
     impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
         type Value = T;
@@ -271,14 +273,14 @@ fn object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result
     d.deserialize_map(Object(std::marker::PhantomData))
 }
 
-fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     object(d).map(Some)
 }
 
 /// An omitted field is optional. A present field cannot be null.
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
@@ -348,12 +350,45 @@ impl<'de> Deserialize<'de> for ActionList {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(from = "PlaceFields")]
 pub struct PlaceCommand {
     pub x: i8,
-    #[serde(deserialize_with = "string_enum")]
     pub rotation: RotationLower,
-    #[serde(rename = "useHold")]
     pub use_hold: bool,
+}
+
+impl From<PlaceFields> for PlaceCommand {
+    fn from(fields: PlaceFields) -> Self {
+        Self {
+            x: fields.x,
+            rotation: fields.rotation,
+            use_hold: fields.use_hold,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PlaceFields {
+    x: i8,
+    #[serde(deserialize_with = "string_enum")]
+    rotation: RotationLower,
+    #[serde(rename = "useHold")]
+    use_hold: bool,
+    // Reject misplaced execution parameters, while preserving unrelated extensions.
+    #[serde(
+        default,
+        rename = "precondition",
+        alias = "include_before",
+        alias = "actions",
+        alias = "restart",
+        alias = "use_hold",
+        deserialize_with = "misplaced_parameter"
+    )]
+    _reserved: (),
+}
+
+fn misplaced_parameter<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(serde::de::Error::custom("misplaced place parameter"))
 }
 
 /// Control message (claim/release controller status)

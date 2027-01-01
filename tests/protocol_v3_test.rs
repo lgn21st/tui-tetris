@@ -19,7 +19,7 @@ fn event(lines: u32) -> TransitionEvent {
 
 #[test]
 fn v3_observation_exposes_logical_step_and_all_events() {
-    assert_eq!(PROTOCOL_VERSION, "3.6.2");
+    assert_eq!(PROTOCOL_VERSION, "3.6.3");
     let mut game = GameState::new(3);
     game.start();
     let observation = build_observation(8, 21, &game.snapshot(), &[event(1), event(2)]);
@@ -124,4 +124,47 @@ fn guard_decoder_normalizes_equivalent_heights() {
         guard.height()
     };
     assert_eq!(decode(r#""y":4"#), decode(r#""y_range":{"min":4,"max":4}"#));
+}
+
+#[test]
+fn strict_server_replies_and_escaped_hashes() {
+    use tetris_adapter_protocol::protocol::{AckMessage, ObservationMessage};
+    let ack = r#"{"type":"ack","seq":7,"ts":1,"status":"ok","correlation_seq":7,"applied_step":22,"state_hash":"\u0061bcdef0123456789","before":{"episode_id":1,"active_id":2,"active":null}}"#;
+    let parsed: AckMessage = serde_json::from_str(ack).unwrap();
+    assert_eq!(parsed.state_hash, Some(StateHash(0xabcdef0123456789)));
+    for raw in [
+        ack.replace(r#""correlation_seq":7"#, r#""correlation_seq":6"#),
+        ack.replace(r#","active":null"#, ""),
+        ack.replace(r#""applied_step":22,"#, ""),
+        ack.replace("null", r#"["t","north",3,4]"#),
+    ] {
+        assert!(serde_json::from_str::<AckMessage>(&raw).is_err(), "{raw}");
+    }
+    let mut game = GameState::new(3);
+    game.start();
+    let mut obs = serde_json::to_value(build_observation(1, 1, &game.snapshot(), &[])).unwrap();
+    obs["state_hash"] = serde_json::json!("abcdef0123456789");
+    let escaped = obs.to_string().replace("abcdef01", r#"\u0061bcdef01"#);
+    assert!(serde_json::from_str::<ObservationMessage>(&escaped).is_ok());
+    for (key, raw) in [
+        ("active", r#"["t","north",3,4]"#),
+        (
+            "active",
+            r#"{"kind":{"t":null},"rotation":"north","x":3,"y":4}"#,
+        ),
+        ("combo", "-2"),
+        ("active_id", "null"),
+        ("next", r#"{"i":null}"#),
+        (
+            "events",
+            r#"[{"locked":true,"lines_cleared":5,"line_clear_score":0,"combo":0,"back_to_back":false}]"#,
+        ),
+    ] {
+        let mut bad = obs.clone();
+        bad[key] = serde_json::from_str(raw).unwrap();
+        assert!(
+            serde_json::from_str::<ObservationMessage>(&bad.to_string()).is_err(),
+            "{key} {raw}"
+        );
+    }
 }

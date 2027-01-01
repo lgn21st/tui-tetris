@@ -1,4 +1,5 @@
 //! Observation wire types and deterministic conversions.
+use super::{Name, Object, nullable_name, nullable_piece, object, present, string_enum};
 use arrayvec::ArrayVec;
 use serde::{Deserialize, Serialize};
 use tetris_core::types::{CoreLastEvent, PieceKind, Rotation, TSpinKind};
@@ -8,10 +9,31 @@ pub enum ObservationType {
     Observation,
 }
 
+fn queue<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[PieceKindLower; 5], D::Error> {
+    Ok(<[Name<PieceKindLower>; 5]>::deserialize(d)?.map(|n| n.0))
+}
+
+fn combo<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
+    let value = i32::deserialize(d)?;
+    if value < -1 {
+        return Err(serde::de::Error::custom("invalid combo"));
+    }
+    Ok(value)
+}
+
+fn lines_cleared<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if value > 4 {
+        return Err(serde::de::Error::custom("invalid line count"));
+    }
+    Ok(value)
+}
+
 /// Game state observation (sent to all clients)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ObservationMessage {
     #[serde(rename = "type")]
+    #[serde(deserialize_with = "string_enum")]
     pub msg_type: ObservationType,
     pub seq: u64,
     pub ts: u64,
@@ -27,21 +49,27 @@ pub struct ObservationMessage {
     #[serde(rename = "piece_id")]
     pub piece_id: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "present")]
     pub active_id: Option<u32>,
     #[serde(rename = "step_in_piece")]
     pub step_in_piece: u32,
+    #[serde(deserialize_with = "object")]
     pub board: BoardSnapshot,
     #[serde(rename = "board_id")]
     pub board_id: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "nullable_piece")]
     pub active: Option<ActivePieceSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "ghost_y")]
     pub ghost_y: Option<i8>,
+    #[serde(deserialize_with = "string_enum")]
     pub next: PieceKindLower, // Single next piece (for compatibility)
     #[serde(rename = "next_queue")]
+    #[serde(deserialize_with = "queue")]
     pub next_queue: [PieceKindLower; 5], // Full next queue
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "nullable_name")]
     pub hold: Option<PieceKindLower>,
     #[serde(rename = "can_hold")]
     pub can_hold: bool,
@@ -52,8 +80,10 @@ pub struct ObservationMessage {
     pub level: u32,
     pub lines: u32,
     /// Current combo index. `-1` means no active chain.
+    #[serde(deserialize_with = "combo")]
     pub combo: i32,
     pub back_to_back: bool,
+    #[serde(deserialize_with = "object")]
     pub timers: TimersSnapshot,
 }
 
@@ -66,7 +96,9 @@ pub struct BoardSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActivePieceSnapshot {
+    #[serde(deserialize_with = "string_enum")]
     pub kind: PieceKindLower,
+    #[serde(deserialize_with = "string_enum")]
     pub rotation: RotationLower,
     pub x: i8,
     pub y: i8,
@@ -176,20 +208,29 @@ impl<'de> Deserialize<'de> for StateHash {
     where
         D: serde::Deserializer<'de>,
     {
-        let s = <&str>::deserialize(deserializer)?;
-        if s.len() != 16 {
-            return Err(serde::de::Error::custom("expected 16 hex digits"));
+        struct Hex;
+        impl serde::de::Visitor<'_> for Hex {
+            type Value = StateHash;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("16 lowercase hex digits")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<StateHash, E> {
+                if s.len() != 16 {
+                    return Err(serde::de::Error::custom("expected 16 hex digits"));
+                }
+                let mut v: u64 = 0;
+                for b in s.as_bytes() {
+                    let d = match b {
+                        b'0'..=b'9' => (b - b'0') as u64,
+                        b'a'..=b'f' => (b - b'a' + 10) as u64,
+                        _ => return Err(serde::de::Error::custom("invalid hex")),
+                    };
+                    v = (v << 4) | d;
+                }
+                Ok(StateHash(v))
+            }
         }
-        let mut v: u64 = 0;
-        for b in s.as_bytes() {
-            let d = match b {
-                b'0'..=b'9' => (b - b'0') as u64,
-                b'a'..=b'f' => (b - b'a' + 10) as u64,
-                _ => return Err(serde::de::Error::custom("invalid hex")),
-            };
-            v = (v << 4) | d;
-        }
-        Ok(StateHash(v))
+        deserializer.deserialize_str(Hex)
     }
 }
 
@@ -197,11 +238,14 @@ impl<'de> Deserialize<'de> for StateHash {
 pub struct TransitionEvent {
     pub locked: bool,
     #[serde(rename = "lines_cleared")]
+    #[serde(deserialize_with = "lines_cleared")]
     pub lines_cleared: u32,
     #[serde(rename = "line_clear_score")]
     pub line_clear_score: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "nullable_name")]
     pub tspin: Option<TSpinLower>,
+    #[serde(deserialize_with = "combo")]
     pub combo: i32,
     #[serde(rename = "back_to_back")]
     pub back_to_back: bool,
@@ -243,7 +287,7 @@ impl<'de> Deserialize<'de> for EventList {
                 A: serde::de::SeqAccess<'de>,
             {
                 let mut events = ArrayVec::new();
-                while let Some(event) = seq.next_element()? {
+                while let Some(Object(event)) = seq.next_element()? {
                     events
                         .try_push(event)
                         .map_err(|_| serde::de::Error::custom("too many transition events"))?;

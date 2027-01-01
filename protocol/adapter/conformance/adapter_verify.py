@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Stdlib-only conformance client for Tetris AI Adapter Protocol 3.6.2."""
+# /// script
+# dependencies = ["jsonschema>=4.18,<5"]
+# ///
+"""Conformance client for Tetris AI Adapter Protocol 3.6.3."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
+import importlib.util
+import os
+from pathlib import Path
 import socket
 import sys
 import time
@@ -13,7 +18,13 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-PROTOCOL_VERSION = "3.6.2"
+# Keep the python3 entry point usable with the same uv environment as check_schema.
+if __name__ == "__main__" and importlib.util.find_spec("jsonschema") is None:
+    os.execvp("uv", ["uv", "run", str(Path(__file__).resolve()), *sys.argv[1:]])
+
+from jsonschema import Draft7Validator
+
+PROTOCOL_VERSION = "3.6.3"
 
 
 def unique_object(pairs):
@@ -37,88 +48,51 @@ def load_frame(raw):
                       parse_int=lambda s: Decimal(s) if s == "-0" else int(s))
 
 
-GUARD_REASONS = (
-    "identity_exhausted", "episode_mismatch", "no_active", "active_id_mismatch",
-    "x_mismatch", "rotation_mismatch", "y_mismatch",
-)
-
-
-def validate_pose(owner: dict[str, Any], *, before: bool) -> None:
-    # An observation can predate active_id support. A requested before
-    # snapshot always carries both IDs and an explicit active member.
-    for key in ("episode_id", "active_id"):
-        if key == "active_id" and not before and key not in owner:
-            continue
-        value = owner.get(key)
-        if type(value) is not int or not 0 <= value <= 0xFFFFFFFF:
-            raise ValueError(f"invalid or missing {key}")
-    if before and "active" not in owner:
-        raise ValueError("missing before.active")
-    piece = owner.get("active")
-    if piece is None:
-        return
-    if not isinstance(piece, dict):
-        raise ValueError("active must be an object or null")
-    if piece.get("kind") not in ("i", "o", "t", "s", "z", "j", "l"):
-        raise ValueError("invalid active.kind")
-    if piece.get("rotation") not in ("north", "east", "south", "west"):
-        raise ValueError("invalid active.rotation")
-    for key in ("x", "y"):
-        value = piece.get(key)
-        if type(value) is not int or not -128 <= value <= 127:
-            raise ValueError(f"invalid active.{key}")
+SCHEMA = json.loads((Path(__file__).resolve().parents[1] / "schema.json").read_text())
+VALIDATOR = Draft7Validator(SCHEMA)
+GUARD_REASONS = SCHEMA["definitions"]["error"]["properties"]["reason"]["enum"]
 
 
 def validate_reply(message: dict[str, Any]) -> None:
-    if not {"type", "seq", "ts"} <= message.keys():
-        raise ValueError("incomplete reply envelope")
-    kind = message["type"]
+    kind = message.get("type")
+    if kind not in ("welcome", "ack", "error", "observation"):
+        raise ValueError("expected a server reply")
+    error = next(VALIDATOR.iter_errors(message), None)
+    if error:
+        # Report the failing field in the relevant oneOf branch.
+        branch = SCHEMA["oneOf"].index({"$ref": f"#/definitions/{kind}"})
+        detail = next((e for e in error.context if e.schema_path[0] == branch), error)
+        raise ValueError(f"{kind} {detail.json_path}: {detail.message[:160]}")
     if kind == "welcome":
-        caps = message.get("capabilities")
-        if not isinstance(caps, dict):
-            raise ValueError("expected welcome capabilities")
-        for flag in ("action_precondition", "action_y_range", "include_before"):
-            if flag in caps and type(caps[flag]) is not bool:
-                raise ValueError(f"invalid capability: {flag}")
-        if caps.get("action_y_range") and not caps.get("action_precondition"):
-            raise ValueError("action_y_range requires action_precondition")
-        modes = caps.get("command_modes")
-        if not isinstance(modes, list) or any(mode not in ("action", "place") for mode in modes):
-            raise ValueError("invalid command modes")
-        policy = caps.get("control_policy")
-        order = policy.get("promotion_order") if isinstance(policy, dict) else None
-        if not isinstance(order, str) or not order:
-            raise ValueError("missing promotion order")
-        for key in ("features", "features_always", "features_optional"):
-            if not isinstance(caps.get(key), list) or not all(isinstance(f, str) for f in caps[key]):
-                raise ValueError(f"invalid capability list: {key}")
+        caps = message["capabilities"]
         if set(caps["features"]) != set(caps["features_always"]).union(caps["features_optional"]):
             raise ValueError("inconsistent feature union")
-    if kind == "ack":
-        if message.get("status") != "ok" or message.get("seq") != message.get("correlation_seq"):
-            raise ValueError("invalid ack status or correlation")
-        if ("state_hash" in message) != ("applied_step" in message):
-            raise ValueError("applied_step and state_hash must occur together")
-        if "before" in message:
-            if "applied_step" not in message or not isinstance(message["before"], dict):
-                raise ValueError("before requires an applied ack and a pose object")
-            validate_pose(message["before"], before=True)
-    if kind in ("ack", "observation") and "state_hash" in message:
-        digest = message["state_hash"]
-        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{16}", digest):
-            raise ValueError("invalid state hash")
-    if kind == "observation":
-        validate_observation(message)
-    rejected = kind == "error" and message.get("code") == "precondition_failed"
-    if rejected != ("reason" in message) or (rejected and message["reason"] not in GUARD_REASONS):
-        raise ValueError("invalid or missing guard reason")
-    if rejected != ("decision_step" in message):
-        raise ValueError("decision_step belongs only on guard rejections and is required there")
-    if kind == "error" and {"before", "applied_step", "state_hash"} & message.keys():
-        raise ValueError("error carries successful application fields")
-    for key in ("seq", "ts", "correlation_seq", "logical_step", "applied_step", "decision_step"):
-        if key in message and (type(message[key]) is not int or not 0 <= message[key] <= 0xFFFFFFFFFFFFFFFF):
-            raise ValueError(f"invalid unsigned integer: {key}")
+        if (message["role"] == "controller") != (message["client_id"] == message["controller_id"]):
+            raise ValueError("inconsistent controller identity")
+    if kind == "ack" and message["seq"] != message["correlation_seq"]:
+        raise ValueError("invalid ack correlation")
+    if kind == "observation" and message["next"] != message["next_queue"][0]:
+        raise ValueError("next/next_queue invariant failed")
+
+
+def check_ack(request, ack):
+    game = request["type"] == "command"
+    if game != ("applied_step" in ack):
+        raise ValueError("wrong ack kind")
+    if request.get("include_before", False) != ("before" in ack):
+        raise ValueError("before does not match request")
+    guard = request.get("precondition")
+    if not guard or "before" not in ack:
+        return
+    before = ack["before"]
+    active = before["active"]
+    if active is None or any(before[key] != guard[key] for key in ("episode_id", "active_id")):
+        raise ValueError("pre-action identity violates guard")
+    if any(key in guard and active[key] != guard[key] for key in ("x", "y", "rotation")):
+        raise ValueError("pre-action pose violates guard")
+    interval = guard.get("y_range")
+    if interval and not interval["min"] <= active["y"] <= interval["max"]:
+        raise ValueError("pre-action height violates guard")
 
 
 class AdapterClient:
@@ -127,6 +101,9 @@ class AdapterClient:
         self.sock.settimeout(timeout)
         self.reader = self.sock.makefile("rb")
         self.timeout = timeout
+        self.welcomed = False
+        self.pending = None
+        self.hashes: dict[int, str] = {}
         self.last_seq = -1
         self.last_step = -1
         self.latest = None
@@ -140,6 +117,9 @@ class AdapterClient:
     def send(self, message: dict[str, Any]) -> None:
         if message["type"] == "command" and message["mode"] not in self.command_modes:
             raise RuntimeError(f"server does not advertise {message['mode']} mode")
+        if self.pending is not None:
+            raise RuntimeError("probe supports one outstanding request")
+        self.pending = message
         payload = json.dumps(message, separators=(",", ":")) + "\n"
         self.sock.sendall(payload.encode("utf-8"))
 
@@ -153,7 +133,21 @@ class AdapterClient:
         if not isinstance(message, dict):
             raise RuntimeError("adapter message is not a JSON object")
         validate_reply(message)
-        if message.get("type") == "observation":
+        kind = message["type"]
+        if not self.welcomed and kind not in ("welcome", "error"):
+            raise ValueError("reply before welcome")
+        if kind != "observation":
+            request = self.pending
+            if request is None or message["seq"] != request["seq"]:
+                raise ValueError("unsolicited or miscorrelated reply")
+            if kind == "welcome":
+                if self.welcomed or request["type"] != "hello":
+                    raise ValueError("unexpected welcome")
+                self.welcomed = True
+            elif kind == "ack":
+                check_ack(request, message)
+            self.pending = None
+        if kind == "observation":
             if self.expect_active_id and "active_id" not in message:
                 raise RuntimeError("missing negotiated active_id")
             if message["seq"] <= self.last_seq or message["logical_step"] < self.last_step:
@@ -161,6 +155,17 @@ class AdapterClient:
             self.last_seq = message["seq"]
             self.last_step = message["logical_step"]
             self.latest = message
+        if "state_hash" in message and kind in ("observation", "ack"):
+            step = message["logical_step"] if kind == "observation" else message["applied_step"]
+            digest = message["state_hash"]
+            if self.hashes.setdefault(step, digest) != digest:
+                raise ValueError(f"conflicting state hashes at step {step}")
+            # No earlier ack can arrive after the single outstanding request
+            # settles. Keep future ack hashes until observations catch up.
+            if self.pending is None:
+                self.hashes = {k: v for k, v in self.hashes.items() if k >= self.last_step}
+            if len(self.hashes) > 256:
+                raise RuntimeError("probe exceeded pending step history")
         return message
 
     def wait_for(self, predicate: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
@@ -221,38 +226,6 @@ def command(seq: int, actions: list[str], seed: int | None = None) -> dict[str, 
     return message
 
 
-def validate_observation(message: dict[str, Any]) -> None:
-    required = {
-        "type", "seq", "ts", "playable", "paused", "game_over", "episode_id",
-        "seed", "piece_id", "step_in_piece", "board", "board_id", "next",
-        "next_queue", "can_hold", "logical_step", "events", "state_hash",
-        "score", "level", "lines", "timers", "combo", "back_to_back",
-    }
-    missing = sorted(required.difference(message))
-    if missing:
-        raise RuntimeError(f"observation missing fields: {missing}")
-    validate_pose(message, before=False)
-    if message["playable"] and (message["paused"] or message["game_over"] or not isinstance(message.get("active"), dict)):
-        raise RuntimeError("inconsistent playable observation")
-    board = message["board"]
-    if not isinstance(board, dict):
-        raise RuntimeError("observation board is not an object")
-    cells = board.get("cells")
-    if (type(board.get("width")) is not int or type(board.get("height")) is not int
-            or board["width"] != 10 or board["height"] != 20):
-        raise RuntimeError("observation board dimensions are not 10x20")
-    if not isinstance(cells, list) or len(cells) != 20 or any(not isinstance(row, list) or len(row) != 10 for row in cells):
-        raise RuntimeError("observation cells are not a 20x10 matrix")
-    if any(type(cell) is not int or not 0 <= cell <= 7 for row in cells for cell in row):
-        raise RuntimeError("invalid board cell")
-    queue = message["next_queue"]
-    if not isinstance(queue, list) or len(queue) != 5 or message["next"] != queue[0]:
-        raise RuntimeError("next/next_queue invariant failed")
-    events = message["events"]
-    if not isinstance(events, list) or len(events) > 4:
-        raise RuntimeError("events is not a bounded array")
-
-
 def verify_ready(args: argparse.Namespace) -> None:
     client = AdapterClient(args.host, args.port, args.timeout)
     try:
@@ -292,12 +265,9 @@ def apply_and_observe(client: AdapterClient, request: dict[str, Any],
             if message.get("seq") != request["seq"] or "applied_step" not in message:
                 raise RuntimeError(f"invalid command ack: {message}")
             ack = message
-        if message.get("type") == "observation" and matches(message):
-            observation = message
+        if message.get("type") == "observation":
+            observation = message if matches(message) else None
         if ack and observation and observation["logical_step"] >= ack["applied_step"]:
-            if (observation["logical_step"] == ack["applied_step"]
-                    and observation["state_hash"] != ack["state_hash"]):
-                raise RuntimeError("ack and observation disagree for the same step")
             return observation
     raise TimeoutError("expected an applied ack and a corresponding observation")
 
@@ -385,9 +355,6 @@ def verify_actions(args: argparse.Namespace) -> None:
             guard["y_range"] = {"min": current["active"]["y"], "max": 127}
         client.send(dict(command(3, ["hardDrop"]), precondition=guard, include_before=True))
         ack = client.wait_for(lambda m: m["type"] == "ack" and m["seq"] == 3)
-        before = ack["before"]
-        if before["active"] is None or any(before[key] != value for key, value in identity.items()):
-            raise RuntimeError(f"wrong pre-action identity: {ack}")
         client.send(dict(command(4, ["hardDrop"]), precondition=identity))
         step = expect_rejection(client, 4, "active_id_mismatch", ack["applied_step"])
         # A sufficiently fresh snapshot may already have arrived.

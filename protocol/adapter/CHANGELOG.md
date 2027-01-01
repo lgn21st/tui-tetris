@@ -1,5 +1,17 @@
 # Adapter Protocol Changelog
 
+## 3.6.3
+
+- Share Draft 7 validation across the online and offline tools. Check
+  handshake order, request correlation, guarded poses and same-step hashes.
+  The online tool now requires jsonschema 4.18–4.x, available through uv.
+- Accept equivalent JSON escapes in state hashes. Reject invalid nested
+  representations and missing negotiated identity. Clarify counters and
+  sequence consumption for unknown types.
+- Compatibility note: misplaced action parameters and `use_hold` inside
+  `place` now return `invalid_command` instead of being silently ignored.
+  Unrelated extension names remain allowed. No new messages or error codes.
+
 ## 3.6.2
 
 - Validate both IDs and the full active piece in online pre-action ACK

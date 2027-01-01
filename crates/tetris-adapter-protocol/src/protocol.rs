@@ -8,12 +8,50 @@ use serde::{Deserialize, Serialize};
 use arrayvec::ArrayVec;
 
 /// Protocol version implemented by both the adapter server and bundled clients.
-pub const PROTOCOL_VERSION: &str = "3.6.2";
+pub const PROTOCOL_VERSION: &str = "3.6.3";
 
 mod version;
 pub use version::is_compatible_protocol_version;
 mod inbound;
 pub use inbound::*;
+
+// Use the same JSON-only representations in both directions. Serde also
+// accepts positional structs and externally tagged unit enums by default.
+use inbound::{object, optional_object, present, string_enum};
+
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "T: serde::de::DeserializeOwned"))]
+struct Name<T>(#[serde(deserialize_with = "string_enum")] T);
+
+fn names<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<Name<T>>::deserialize(d)?
+        .into_iter()
+        .map(|n| n.0)
+        .collect())
+}
+
+fn nullable_name<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(Option::<Name<T>>::deserialize(d)?.map(|n| n.0))
+}
+
+#[derive(Deserialize)]
+struct Object<T>(
+    #[serde(
+        deserialize_with = "object",
+        bound(deserialize = "T: Deserialize<'de>")
+    )]
+    T,
+);
+
+fn nullable_piece<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ActivePieceSnapshot>, D::Error> {
+    Ok(Option::<Object<ActivePieceSnapshot>>::deserialize(d)?.map(|o| o.0))
+}
 
 // ============== Game -> Client Messages ==============
 
@@ -69,6 +107,7 @@ pub enum ErrorCode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WelcomeMessage {
     #[serde(rename = "type")]
+    #[serde(deserialize_with = "string_enum")]
     pub msg_type: WelcomeType,
     pub seq: u64,
     pub ts: u64,
@@ -82,10 +121,13 @@ pub struct WelcomeMessage {
     /// Stable per connection; unique among concurrently connected clients.
     pub client_id: u64,
     /// Assigned role for this connection.
+    #[serde(deserialize_with = "string_enum")]
     pub role: AssignedRole,
     /// Currently active controller id; MUST be `null` if no controller exists.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub controller_id: Option<u64>,
     pub game_id: String,
+    #[serde(deserialize_with = "object")]
     pub capabilities: ServerCapabilities,
 }
 
@@ -97,20 +139,26 @@ pub struct ServerCapabilities {
     pub action_y_range: bool,
     #[serde(default)]
     pub include_before: bool,
+    #[serde(deserialize_with = "names")]
     pub formats: Vec<CapabilityFormat>,
     #[serde(rename = "command_modes")]
+    #[serde(deserialize_with = "names")]
     pub command_modes: Vec<CapabilityCommandMode>,
 
     /// Feature flags (legacy): union of always-present and optional features.
+    #[serde(deserialize_with = "names")]
     pub features: Vec<CapabilityFeature>,
 
     /// Features that are guaranteed to be present in every observation payload.
+    #[serde(deserialize_with = "names")]
     pub features_always: Vec<CapabilityFeature>,
 
     /// Features that may be omitted when unknown/not-applicable.
+    #[serde(deserialize_with = "names")]
     pub features_optional: Vec<CapabilityFeature>,
 
     /// Deterministic controller lifecycle policy.
+    #[serde(deserialize_with = "object")]
     pub control_policy: ControlPolicy,
 }
 
@@ -179,6 +227,7 @@ pub enum CapabilityFeature {
 
 /// Acknowledgment for command receipt
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "AckFields")]
 pub struct AckMessage {
     #[serde(rename = "type")]
     pub msg_type: AckType,
@@ -195,10 +244,58 @@ pub struct AckMessage {
     pub before: Option<BeforeSnapshot>,
 }
 
+#[derive(Deserialize)]
+struct AckFields {
+    #[serde(rename = "type", deserialize_with = "string_enum")]
+    msg_type: AckType,
+    seq: u64,
+    ts: u64,
+    #[serde(deserialize_with = "string_enum")]
+    status: AckStatus,
+    correlation_seq: u64,
+    #[serde(default, deserialize_with = "present")]
+    applied_step: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
+    state_hash: Option<StateHash>,
+    #[serde(default, deserialize_with = "optional_object")]
+    before: Option<BeforeSnapshot>,
+    #[serde(
+        default,
+        rename = "decision_step",
+        alias = "reason",
+        deserialize_with = "present"
+    )]
+    _forbidden: Option<serde::de::IgnoredAny>,
+}
+
+impl TryFrom<AckFields> for AckMessage {
+    type Error = &'static str;
+    fn try_from(f: AckFields) -> Result<Self, Self::Error> {
+        if f.seq != f.correlation_seq
+            || f.applied_step.is_some() != f.state_hash.is_some()
+            || (f.before.is_some() && f.applied_step.is_none())
+            || f._forbidden.is_some()
+        {
+            return Err("inconsistent acknowledgement");
+        }
+        Ok(Self {
+            msg_type: f.msg_type,
+            seq: f.seq,
+            ts: f.ts,
+            status: f.status,
+            correlation_seq: f.correlation_seq,
+            applied_step: f.applied_step,
+            state_hash: f.state_hash,
+            before: f.before,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BeforeSnapshot {
     pub episode_id: u32,
     pub active_id: u32,
+    #[serde(deserialize_with = "nullable_piece")]
     pub active: Option<ActivePieceSnapshot>,
 }
 
@@ -376,7 +473,7 @@ mod tests {
 
     #[test]
     fn protocol_version_matches_adapter_spec() {
-        assert_eq!(PROTOCOL_VERSION, "3.6.2");
+        assert_eq!(PROTOCOL_VERSION, "3.6.3");
     }
     use tetris_core::types::CoreLastEvent;
 

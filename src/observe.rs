@@ -117,6 +117,7 @@ pub fn connect_observer(config: &ObserveConfig) -> Result<Observer> {
             let mut input = BufReader::new(stream);
             let mut line = String::new();
             let mut welcomed = false;
+            let mut require_active_id = false;
             let mut last_observation = None;
             let end = loop {
                 line.clear();
@@ -136,7 +137,7 @@ pub fn connect_observer(config: &ObserveConfig) -> Result<Observer> {
                 if line.trim().is_empty() {
                     continue;
                 }
-                let signal = match parse_server_line(&line) {
+                let signal = match decode_server_line(&line, &mut require_active_id) {
                     Some(ObserveEvent::Welcome) if !welcomed => {
                         welcomed = true;
                         Signal::Welcome
@@ -395,7 +396,12 @@ pub fn wait_for_welcome(rx: &Observer, timeout: Duration) -> Result<Option<Obser
     Ok(first_obs)
 }
 
+#[cfg(test)]
 fn parse_server_line(line: &str) -> Option<ObserveEvent> {
+    decode_server_line(line, &mut false)
+}
+
+fn decode_server_line(line: &str, require_active_id: &mut bool) -> Option<ObserveEvent> {
     let value: serde_json::Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return Some(ObserveEvent::Error(format!("observe: invalid json: {}", e))),
@@ -406,8 +412,7 @@ fn parse_server_line(line: &str) -> Option<ObserveEvent> {
             use tetris_adapter_protocol::protocol::{
                 AssignedRole, WelcomeMessage, is_compatible_protocol_version,
             };
-            if value.get("controller_id").is_some()
-                && let Ok(w) = serde_json::from_str::<WelcomeMessage>(line)
+            if let Ok(w) = serde_json::from_str::<WelcomeMessage>(line)
                 && w.seq == 1
                 && w.capabilities.is_consistent()
                 && w.role == AssignedRole::Observer
@@ -415,6 +420,8 @@ fn parse_server_line(line: &str) -> Option<ObserveEvent> {
                 && !w.ruleset_id.is_empty()
                 && is_compatible_protocol_version(&w.protocol_version)
             {
+                *require_active_id =
+                    w.capabilities.action_precondition || w.capabilities.include_before;
                 Some(ObserveEvent::Welcome)
             } else {
                 Some(ObserveEvent::Error(
@@ -424,7 +431,8 @@ fn parse_server_line(line: &str) -> Option<ObserveEvent> {
         }
         "observation" => match serde_json::from_str::<ObservationMessage>(line) {
             Ok(obs)
-                if obs.next == obs.next_queue[0]
+                if (!*require_active_id || obs.active_id.is_some())
+                    && obs.next == obs.next_queue[0]
                     && (!obs.playable
                         || (obs.active.is_some() && !obs.paused && !obs.game_over))
                     && obs.board.width == 10
@@ -720,6 +728,38 @@ mod lifecycle {
                 ObserveEvent::Error(_) => assert_eq!(case["valid"], false, "{line}"),
                 _ => panic!("expected a handshake result for {line}"),
             }
+        }
+    }
+
+    #[test]
+    fn negotiated_identity_is_required_only_when_advertised() {
+        for required in [true, false] {
+            let (listener, config) = pair();
+            let rx = connect_observer(&config).unwrap();
+            let mut peer = listener.accept().unwrap().0;
+            let mut w: serde_json::Value = serde_json::from_str(&test_welcome()).unwrap();
+            for key in ["action_precondition", "include_before", "action_y_range"] {
+                w["capabilities"][key] = required.into();
+            }
+            writeln!(peer, "{w}").unwrap();
+            let session = tetris_session::engine::session::SessionRuntime::new(1);
+            let mut obs = tetris_adapter::adapter::observation::build_observation(
+                1,
+                1,
+                session.snapshot(),
+                &[],
+            );
+            obs.active_id = None;
+            writeln!(peer, "{}", serde_json::to_string(&obs).unwrap()).unwrap();
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(1)),
+                Ok(ObserveEvent::Welcome)
+            ));
+            let event = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            assert!(matches!(
+                (required, event),
+                (true, ObserveEvent::Error(_)) | (false, ObserveEvent::Observation(_))
+            ));
         }
     }
 

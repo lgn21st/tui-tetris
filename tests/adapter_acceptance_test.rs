@@ -1772,3 +1772,24 @@ async fn handshake_uses_shared_version_vectors() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn misplaced_guard_never_enters_queue_and_rejections_consume_sequence() {
+    let (server, addr, mut inbound, _out) = spawn_server(support::server_config(), 8).await;
+    let (mut lines, mut writer) = support::connect(addr).await;
+    let mut hello = create_hello(1, "place", "3.6.2");
+    hello.requested.stream_observations = false;
+    support::write_json_line(&mut writer, &hello).await;
+    assert_eq!(read_json_line(&mut lines).await["type"], "welcome");
+    for raw in [
+        r#"{"type":"command","seq":2,"ts":0,"mode":"place","place":{"x":3,"rotation":"north","useHold":false,"precondition":{"episode_id":1,"active_id":77}}}"#,
+        r#"{"type":"control","seq":2,"ts":0,"action":"claim"}"#,
+        r#"{"type":"extension","seq":5,"ts":0}"#,
+        r#"{"type":"control","seq":4,"ts":0,"action":"claim"}"#,
+    ] {
+        support::write_raw_line(&mut writer, raw).await;
+        assert_eq!(read_json_line(&mut lines).await["code"], "invalid_command");
+    }
+    assert!(inbound.try_recv().is_err());
+    server.abort();
+}

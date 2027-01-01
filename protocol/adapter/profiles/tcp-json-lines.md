@@ -1,6 +1,6 @@
 # TCP JSON-Lines Profile 1
 
-This profile binds Tetris AI Adapter Protocol 3.6.2 to a localhost TCP stream.
+This profile binds Tetris AI Adapter Protocol 3.6.3 to a localhost TCP stream.
 The protocol specification remains authoritative for message and lifecycle
 semantics.
 

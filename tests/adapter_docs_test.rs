@@ -47,7 +47,7 @@ fn protocol_schema_is_standalone_and_matches_core_contract() {
         assert!(required.iter().any(|value| value.as_str() == Some(field)));
     }
     assert_eq!(
-        schema["definitions"]["observation"]["properties"]["state_hash"]["pattern"],
+        schema["definitions"]["state_hash"]["pattern"],
         "^[0-9a-f]{16}$"
     );
     assert_eq!(

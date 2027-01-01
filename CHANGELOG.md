@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Adapter Protocol 3.6.3 aligns Rust and Python reception, checks command
+  outcomes against observed steps, and rejects misplaced place parameters.
+  The live conformance client uses the same jsonschema dependency as the
+  offline checker.
+
 - Adapter Protocol 3.6.2 validates nested ACK and observation poses in the
   online checker and accepts valid 3.x version text beyond u64 limits.
 
